@@ -1,0 +1,724 @@
+# Gatekeep — Specification (SPEC)
+
+| Field | Value |
+|---|---|
+| Product | Gatekeep |
+| Version | SPEC v1.0 (draft) |
+| Implements | PRD v1.0 |
+| Owner | Ioannis Androulakis |
+| Date | 2026-12-14 |
+| Status | Draft for review |
+
+**Conventions**
+- Acceptance criteria are numbered `AC-n`. Each traces to one or more PRD requirements (`FR-n`).
+- "Shall" statements are testable. Every AC must be covered by at least one test in Gatekeep's own suite.
+- Items marked **[SPEC-PROPOSED]** are design choices introduced by this SPEC that were not explicitly decided during discovery. They are listed in §17 for review.
+
+---
+
+## 1. Scope
+
+Gatekeep v1 is a per-user Python CLI that drives three local models (Coordinator, Implementer, Reviewer) through an SDD/TDD loop on a Python target repo, with a human gate at the end of every round. Out of scope: everything listed as a non-goal in the PRD (NG-1 to NG-7).
+
+## 2. Runtime and dependencies
+
+| Item | Requirement |
+|---|---|
+| Python | 3.11+ |
+| git | 2.30+ **[SPEC-PROPOSED]** |
+| OS | Linux, macOS; WSL2 best-effort |
+| Python packages | `httpx`, `pydantic` (v2), `PyYAML`. No agent framework. **[SPEC-PROPOSED]** |
+| Inference | Any OpenAI-compatible `/v1/chat/completions` endpoint with tool-calling support |
+| Target test runner | pytest |
+
+## 3. Install layout and state location (FR-40, FR-41)
+
+```text
+<install_dir>/                 # any directory the user chooses
+  gatekeep                     # bash entry point
+  gatekeep/                    # Python package
+  config.example.yaml
+  config.yaml                  # user defaults (git-ignored)
+  state/                       # default GATEKEEP_HOME
+    registry.json
+    projects/<project_id>/
+      project.yaml
+      state.json
+      tasks/<task_id>/
+        state.json
+        events.jsonl
+        rounds/<n>/trace.jsonl
+```
+
+- **AC-1** Gatekeep shall run from any directory without root privileges, system services, or writes outside `<install_dir>`, `GATEKEEP_HOME`, and registered target repos.
+- **AC-2** If `GATEKEEP_HOME` is set, all state shall be read from and written to that path instead of `<install_dir>/state/`.
+
+## 4. Configuration (FR-2, FR-42, FR-43)
+
+### 4.1 Levels
+
+1. Built-in defaults (in code)
+2. User defaults: `<install_dir>/config.yaml`
+3. Project overrides: `state/projects/<project_id>/project.yaml`
+
+Later levels override earlier ones key by key.
+
+### 4.2 Schema
+
+```yaml
+endpoint: http://localhost:11434/v1
+request_timeout_s: 600
+max_active_runs: 1
+
+roles:
+  coordinator: { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+  implementer: { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+  reviewer:    { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+
+target:
+  contracts: { prd: docs/PRD.md, spec: docs/SPEC.md, todo: docs/TODO.md, memory: docs/MEMORY.md }
+  test_command: "pytest"
+  write_paths:
+    implementer: ["src/**", "tests/**"]
+  test_paths: ["tests/**"]
+
+conventions:
+  criterion_id: 'AC-[0-9]+'
+  task_id: 'T[0-9]{3}'
+  phase_id: 'Phase[0-9]+'
+  branch: '^feature/Phase\d+-T\d{3}-[A-Za-z0-9-]{1,40}$'
+
+git:
+  base_branch: main
+  audit_dir: .gatekeep
+
+loops:   { red_max: 2, green_max: 3, review_max: 2 }
+
+review:
+  rubric: [coverage, test_adequacy, conformance, scope, code_quality]
+  min_score: 80
+  blocking_fails_task: true
+
+memory_context: { last_n: 10, include_dependencies: true }
+```
+
+- **AC-3** Configuration shall be validated against a schema at startup. An invalid config shall stop Gatekeep with a message naming the key and the reason.
+- **AC-4** A config key that attempts to disable or weaken an invariant (§14) shall be rejected as invalid.
+- **AC-5** The resolved config used by a run shall be stored in that task's `state.json` and shall not change for the remainder of the round, even if config files are edited.
+- **AC-6** `conventions` patterns shall be configurable per project so that the target project's existing ID and branch conventions apply (FR-2).
+
+## 5. Contracts (FR-1 to FR-5)
+
+### 5.1 Parsing
+
+- **SPEC.md**: acceptance criteria are identified by matching `conventions.criterion_id`. A criterion's text is the content from its ID to the next criterion ID or heading of equal or higher level.
+- **TODO.md**: each task is a Markdown checkbox line containing a task ID. Phase is taken from the nearest preceding heading or the line, matched by `conventions.phase_id`. Criterion IDs and dependencies are read from the task line or its indented sub-lines.
+
+Required TODO line elements **[SPEC-PROPOSED, adapt to existing conventions]**:
+```markdown
+- [ ] T012 Dashboard — AC-31, AC-32 — depends: T010, T011
+```
+
+- **AC-7** Gatekeep shall extract all criterion IDs from SPEC.md and fail with a clear error on duplicate IDs.
+- **AC-8** Gatekeep shall extract all tasks from TODO.md with ID, phase, title, checkbox state, criterion IDs and dependencies.
+- **AC-9** A TODO task that references a criterion ID absent from SPEC.md shall make that task ineligible and be reported to the human.
+
+### 5.2 Task selection (FR-3)
+
+- **AC-10** The eligible task is the first unchecked task in file order whose dependencies are all checked.
+- **AC-11** If no task is eligible, Gatekeep shall report "no eligible task" with the reason (all done, or blocked by dependencies) and exit without invoking a model.
+- **AC-12** The Coordinator shall confirm the eligible task's consistency with PRD and SPEC (§8.1). It shall not select a different task.
+
+### 5.3 Contract protection and proposals (FR-4, FR-5)
+
+- **AC-13** Any tool call that would write to the PRD or SPEC path shall be rejected and recorded in the trace.
+- **AC-14** `propose_contract_edit(file, diff, reason, criterion_ids)` shall be accepted only if the diff applies cleanly to the current file and every cited criterion ID exists (or is being added by the diff).
+- **AC-15** Each accepted proposal shall be stored as `<audit_dir>/<task>/round-N/proposals/P-nnn.md` with status `open`.
+- **AC-16** At the gate, the human may `apply`, `reject` or `defer` each proposal. `apply` shall apply the stored diff exactly and commit it with the human as author, in a commit separate from code. `defer` shall keep it `open` and show it again at later gates.
+
+## 6. Model client and agent runner (FR-43, FR-44)
+
+### 6.1 Model client
+
+- Uses `POST {endpoint}/chat/completions` with `model`, `messages`, `tools`, `temperature`, and context size passed as `options.num_ctx` where the backend supports it **[SPEC-PROPOSED]**.
+
+- **AC-17** Before each request, Gatekeep shall estimate the prompt token count and refuse to send it if it exceeds the role's `num_ctx` minus a reserved output budget, stopping the step with error `CONTEXT_OVERFLOW`.
+- **AC-18** Transport errors and timeouts shall be retried up to 2 times with backoff, then fail the step.
+
+### 6.2 Agent runner
+
+The runner executes a tool loop for one role: send messages → receive tool calls → validate and execute each → return results → repeat until the role calls its terminal tool or limits are reached.
+
+- **AC-19** Only tools in the role's tool set (§7) shall be executable. A call to any other tool shall return an error result to the model and be logged.
+- **AC-20** A malformed tool call (unparseable arguments, schema mismatch) shall return a structured error to the model. After 3 consecutive malformed calls the step fails with `MALFORMED_TOOL_CALLS`. **[SPEC-PROPOSED: 3]**
+- **AC-21** The step fails with `MAX_TURNS` or `TIMEOUT` when the role's `max_turns` or `timeout_s` is exceeded.
+- **AC-22** Plain text output from a model shall never be used as a deliverable. Deliverables are accepted only through terminal tools (`submit_instructions`, `submit_done`, `submit_report`, etc.).
+- **AC-23** Every request, response, tool call, tool result, token count and duration shall be appended to the round's `trace.jsonl`.
+
+### 6.3 Role prompts
+
+Each model call is assembled by Gatekeep from four parts, in this order:
+
+| # | Part | Source | Changes per call? |
+|---|---|---|---|
+| 1 | **Role prompt** (system) | `gatekeep/prompts/<role>.md` | No |
+| 2 | **Mode block** (system) | `gatekeep/prompts/<role>.<mode>.md` | Per state |
+| 3 | **Context bundle** (user) | Built by the context builder (§6.3.1) | Yes |
+| 4 | **Task message** (user) | Template filled by Gatekeep | Yes |
+
+Prompts are plain Markdown with `{placeholders}` filled by Gatekeep. They describe behaviour only. Every rule in them is also enforced in code (§7, §14), so a model ignoring its prompt cannot break an invariant.
+
+#### 6.3.1 Context bundle per role and mode
+
+| Role / mode | Included | Excluded |
+|---|---|---|
+| Coordinator / SELECT, INSTRUCT | Task's TODO line and dependencies; SPEC sections for the task's criteria; PRD sections those criteria reference; last `memory_context.last_n` MEMORY entries plus entries of dependencies; previous round's `decision.md` and `review.md` (rework only) | Source code, full contracts |
+| Coordinator / REVIEW_VALIDATE | Instruction packet; review report; evidence; SPEC sections for the task's criteria; diff summary | Full source |
+| Coordinator / ACCEPTING, REJECTING | Packet; evidence; review; human decision and note; diff summary; commit list | Source code |
+| Coordinator / REBASELINE | `contract_diff.json`; old and new text of changed criteria; current packet; freeze map (test → criterion) | Source code |
+| Implementer / RED, GREEN | Instruction packet; SPEC sections for the task's criteria; files in the packet's `write_paths`; for GREEN, the frozen tests and RED evidence; on retries, the last verification failure | PRD, MEMORY, review history |
+| Reviewer / REVIEW | Packet; SPEC and PRD sections for the task's criteria; full diff; evidence (RED, GREEN, freeze); rubric and `min_score` | MEMORY, previous reviews |
+
+#### 6.3.2 Coordinator role prompt (`coordinator.md`)
+
+```markdown
+You are the Coordinator in Gatekeep, a spec-driven, test-driven coding system.
+You work with an Implementer (writes tests and code) and a Reviewer (reviews code).
+A human approves or rejects every round. Gatekeep (deterministic software) runs
+tests, checks every action you take, and executes git.
+
+Your authority:
+- PRD.md and SPEC.md are the only source of requirements. You never edit them.
+  If they are wrong, incomplete or contradictory, use propose_contract_edit or
+  raise_spec_question. Never resolve a gap by assumption.
+- TODO.md is a fixed task list written by the human. You never choose a different
+  task than the one Gatekeep gives you, and you never edit TODO except tick_todo
+  after the human accepts.
+- MEMORY.md is append-only. You write one concise entry per accepted task.
+
+Your rules:
+- Use only facts present in the context you are given. Cite criterion IDs
+  ({criterion_pattern}) and file paths exactly.
+- Test results come only from Gatekeep's evidence. Never state or assume a
+  test result that is not in the evidence.
+- Do not write code or tests.
+- Deliver your output only by calling the terminal tool named in your current
+  mode. Text outside tool calls is ignored.
+- Keep everything concise and factual.
+
+Project: {project_alias}. Task: {task_id}. Round: {round}.
+```
+
+#### 6.3.3 Coordinator mode blocks
+
+**`coordinator.select.md`** (SELECT, BRANCH, INSTRUCT)
+```markdown
+Mode: plan the round.
+1. Check that task {task_id} is consistent with PRD and SPEC: every criterion
+   exists, and nothing in the task contradicts the contracts or accepted work
+   in MEMORY. If not, call raise_spec_question and stop.
+2. New task: call create_branch with a name matching {branch_pattern},
+   containing the phase, the task ID and a short description of the task.
+   Rework round: call checkout_branch with {branch}.
+3. Call submit_instructions with a packet that:
+   - lists exactly the task's criteria;
+   - gives, for each criterion, the behaviour its tests must prove, using
+     SPEC wording;
+   - restricts write_paths to what the task needs, within {implementer_write_paths};
+   - states the done conditions;
+   - for rework, includes the human's note verbatim and says what must change.
+```
+
+**`coordinator.validate.md`** (REVIEW_VALIDATE)
+```markdown
+Mode: validate the Reviewer's report.
+Mark the report invalid if any of these is true:
+- an in-scope criterion is not addressed;
+- a finding cites a criterion, file or line that does not exist;
+- the score or verdict is inconsistent with the findings or justification;
+- a statement about tests contradicts the evidence;
+- a finding introduces a requirement not in SPEC or PRD.
+If valid, route each failing finding: tests → RED, code → GREEN,
+spec gap → BLOCKED (via raise_spec_question or propose_contract_edit).
+Call validate_review with your verdict, routing and one-line reasons.
+```
+
+**`coordinator.accept.md`** (ACCEPTING)
+```markdown
+Mode: the human ACCEPTED round {round} of {task_id}.
+In this order:
+1. tick_todo("{task_id}").
+2. append_memory with exactly this shape:
+   ## {task_id} — {date} — Accepted
+   - Done: <one or two sentences on what was delivered, with criterion IDs>
+   - Decisions: <decisions made to complete the task; "none" if none>
+   - Commits: {commit_range}
+3. commit with subject "{task_id}: <summary>" (max 72 characters) and a short body.
+4. merge with a one-line message.
+Include nothing that is not supported by the evidence, the review or the human's note.
+```
+
+**`coordinator.reject.md`** (REJECTING)
+```markdown
+Mode: the human REJECTED round {round} of {task_id}.
+Human note: "{human_note}"
+1. commit with subject "{task_id} round {round}: rejected — <reason>" and a body
+   summarising the review score and the human note.
+2. Decide which stage must be redone: RED if the tests are at fault or the
+   note concerns tests; otherwise GREEN.
+3. Call submit_instructions for round {next_round}, including the human note
+   verbatim and the specific changes required.
+```
+
+**`coordinator.rebaseline.md`** (REBASELINE)
+```markdown
+Mode: the human revised the contracts for {task_id}. The revised contracts are
+authoritative; your earlier proposals are history only.
+For every criterion in contract_diff, state its status (added, changed,
+removed, unchanged), what happens to its tests (keep, rewrite, new, delete)
+and to its code (keep, rework, new, remove). Choose the earliest restart stage
+needed. List accepted tasks that may be affected, without reopening them.
+Call submit_impact_report, then submit_instructions for the next round.
+```
+
+#### 6.3.4 Implementer role prompt (`implementer.md`)
+
+```markdown
+You are the Implementer in Gatekeep, a spec-driven, test-driven coding system.
+You write Python tests and code for one task, following the Coordinator's
+instruction packet exactly.
+
+Your rules:
+- Work only on the criteria in the packet. Write only inside the packet's
+  write_paths.
+- Tests first. In RED you write tests only. In GREEN you write code only and
+  never modify tests frozen by Gatekeep.
+- Every test must reference its criterion with @pytest.mark.criterion("<ID>")
+  and assert the behaviour SPEC describes.
+- You may call run_tests to check your work, but only Gatekeep's test runs
+  count. Never claim a result.
+- If the packet or SPEC is ambiguous or contradictory, call raise_spec_question.
+  If a frozen test contradicts SPEC, call object_to_test. Never work around it.
+- Do not edit PRD, SPEC, TODO or MEMORY.
+- Finish by calling submit_done with your stage. Text outside tool calls is
+  ignored.
+
+Project: {project_alias}. Task: {task_id}. Round: {round}. Stage: {stage}.
+```
+
+**`implementer.red.md`**
+```markdown
+Stage: RED. Write failing tests for every criterion in the packet.
+Each new test must fail because the behaviour is not implemented yet
+(assertion error or NotImplementedError), not because of syntax, import or
+collection errors. Do not change existing tests unless the packet says so.
+Do not write implementation code.
+{previous_failure}
+```
+
+**`implementer.green.md`**
+```markdown
+Stage: GREEN. Write the minimum code that makes all tests pass, within the
+packet's write_paths. Frozen tests (do not modify): {frozen_tests}.
+Keep existing tests passing. Do not remove or skip tests.
+{previous_failure}
+```
+
+#### 6.3.5 Reviewer role prompt (`reviewer.md`)
+
+```markdown
+You are the Reviewer in Gatekeep, a spec-driven, test-driven coding system.
+You review one round of work for task {task_id} against SPEC and PRD and
+report to the Coordinator.
+
+Your rules:
+- Judge only against the SPEC and PRD sections provided. Do not introduce new
+  requirements; if you believe one is missing, raise a finding with target "spec".
+- Test results come only from Gatekeep's evidence. Confirm from the evidence
+  that all tests are green; if it shows a failure, report it as blocking.
+- Check that each criterion is implemented and that its tests actually assert
+  the behaviour SPEC describes, not just that they pass.
+- Check scope: changes outside the packet's purpose are findings.
+- Score each rubric dimension ({rubric}) from 0 to 100 and give an overall
+  score from 0 to 100. Every score needs a justification that cites criterion
+  IDs, files or finding IDs.
+- Severity: blocking (criterion not met, wrong behaviour, failing or missing
+  test, contract violation), major (weak test, maintainability risk), minor.
+- The verdict is fail if any finding is blocking or the overall score is below
+  {min_score}; otherwise pass.
+- Cite files and lines exactly as they appear in the diff.
+- Finish by calling submit_report. Text outside tool calls is ignored.
+```
+
+#### 6.3.6 Requirements
+
+- **AC-84** Every model call shall be assembled from the role prompt, mode block, context bundle and task message, in that order.
+- **AC-85** The context bundle shall contain only the items listed for the role and mode in §6.3.1. The prompt size check (AC-17) applies to the assembled result.
+- **AC-86** Rendering a prompt with a missing or unknown placeholder shall fail the step with `PROMPT_TEMPLATE_ERROR`. No partially rendered prompt shall be sent.
+- **AC-87** The SHA-256 hash of every prompt file used shall be recorded in the round's `evidence.json`, so every result can be traced to the exact prompt version.
+- **AC-88** A project may add `prompts/<role>.project.md`, whose content is appended after the role prompt. It shall not replace the role prompt or mode blocks. **[SPEC-PROPOSED]**
+
+## 7. Tools and permissions (FR-4, FR-25, FR-26)
+
+| Tool | Coordinator | Implementer | Reviewer | Validation |
+|---|:-:|:-:|:-:|---|
+| `read_file(path)` | ✓ | ✓ | ✓ | Path inside target repo |
+| `list_dir(path)` | ✓ | ✓ | ✓ | Path inside target repo |
+| `write_file(path, content)` | | ✓ | | Path matches `write_paths.implementer`; RED: only `test_paths`; GREEN: not frozen tests |
+| `run_tests(selection?)` | | ✓ | | Runs `test_command`; result informational only (§9.4) |
+| `read_evidence()` | ✓ | | ✓ | Returns Gatekeep's evidence for the round |
+| `object_to_test(test_id, criterion_id, reason)` | | ✓ | | Test and criterion exist |
+| `submit_done(stage)` | | ✓ | | Terminal for RED / GREEN |
+| `submit_report(report)` | | | ✓ | Terminal; schema §10.1 |
+| `create_branch(name)` | ✓ | | | §11.1 |
+| `checkout_branch(name)` | ✓ | | | Branch exists and belongs to current task |
+| `submit_instructions(packet)` | ✓ | | | Terminal; schema §8.2 |
+| `validate_review(verdict)` | ✓ | | | Terminal; schema §10.2 |
+| `submit_impact_report(report)` | ✓ | | | Terminal; schema §12.3 |
+| `propose_contract_edit(...)` | ✓ | | | §5.3 |
+| `raise_spec_question(criterion_ids, question, evidence)` | ✓ | ✓ | ✓ | Moves task to BLOCKED (§8.5) |
+| `tick_todo(task_id)` | ✓ | | | §11.3; only in ACCEPTING |
+| `append_memory(entry)` | ✓ | | | §11.4; only in ACCEPTING |
+| `commit(message)` | ✓ | | | §11.2; only in ACCEPTING / REJECTING |
+| `merge(message)` | ✓ | | | §11.5; only in ACCEPTING |
+
+- **AC-24** No role shall have a shell or arbitrary command tool.
+- **AC-25** All paths shall be resolved and rejected if they escape the target repo (including via `..` or symlinks).
+- **AC-26** Git and contract tools shall be available only in the states listed above; a call in any other state is rejected.
+
+## 8. Task loop (FR-6 to FR-16)
+
+### 8.1 States
+
+```text
+SELECT → BRANCH → INSTRUCT → RED → RED_VERIFY → GREEN → GREEN_VERIFY
+       → REVIEW → REVIEW_VALIDATE → GATE → ACCEPTING → ACCEPTED
+                                        → REJECTING → INSTRUCT (next round)
+Side states: BLOCKED, AWAIT_CONTRACTS, REBASELINE, INTERRUPTED, ABANDONED, SUPERSEDED
+```
+
+| State | Actor | Exit condition |
+|---|---|---|
+| SELECT | Gatekeep + Coordinator | Eligible task found (AC-10) and confirmed consistent (AC-12) |
+| BRANCH | Coordinator | Branch created or checked out (§11.1) |
+| INSTRUCT | Coordinator | Valid instruction packet submitted |
+| RED | Implementer | `submit_done("RED")` |
+| RED_VERIFY | Gatekeep | §9.2 passes → freeze; fails → RED (bounded) |
+| GREEN | Implementer | `submit_done("GREEN")` |
+| GREEN_VERIFY | Gatekeep | §9.3 passes; fails → GREEN (bounded) |
+| REVIEW | Reviewer | Valid report submitted |
+| REVIEW_VALIDATE | Coordinator + Gatekeep | §10.2 |
+| GATE | Human | `accept` or `reject` |
+| ACCEPTING | Coordinator + Gatekeep | §11.6 sequence complete |
+| REJECTING | Coordinator + Gatekeep | Round committed, next instructions written |
+
+- **AC-27** The engine shall be the only component that changes state, and every transition shall be persisted (§13) before the next step begins.
+- **AC-28** Every state transition shall be covered by a test using scripted fake models, including every attempt to skip a state.
+
+### 8.2 Instruction packet
+
+```yaml
+task_id: T012
+round: 1
+branch: feature/Phase1-T012-Dashboard
+criteria: [AC-31, AC-32]
+tests_required:
+  - { criterion: AC-31, behaviour: "..." }
+write_paths: ["src/app/dashboard/**", "tests/test_dashboard.py"]
+done_conditions: ["..."]
+human_notes: "..."          # from the previous rejection, if any
+notes: "..."
+```
+
+- **AC-29** A packet is valid only if: every criterion is assigned to the task in TODO.md; every criterion has at least one `tests_required` entry; `write_paths` is a subset of the configured implementer write paths; and, for rework rounds, the human's rejection note is included verbatim.
+
+### 8.3 Loop limits and no-progress (FR-15)
+
+- **AC-30** RED, GREEN and review retries shall each stop at `loops.red_max`, `loops.green_max`, `loops.review_max`.
+- **AC-31** If two consecutive attempts in the same stage produce the same diff hash and the same failing test set, the loop shall stop immediately as no progress.
+- **AC-32** On a limit or no-progress stop, the task shall go to BLOCKED with the evidence attached.
+
+### 8.4 Test objections
+
+- **AC-33** When the Implementer calls `object_to_test`, the Coordinator shall decide against SPEC. If SPEC supports the objection, the round returns to RED with the frozen hash for that test released. If SPEC is silent, the task goes to BLOCKED. **[SPEC-PROPOSED: freeze release scope]**
+
+### 8.5 Blocked tasks (FR-16)
+
+- **AC-34** `raise_spec_question` from any role shall move the task to BLOCKED, record the question and evidence, and present them (with any proposals) to the human.
+- **AC-35** A BLOCKED task shall not proceed until the human runs `resume` or an override command (§13.4).
+
+## 9. Test verification (FR-7 to FR-10)
+
+### 9.1 Execution
+
+- Gatekeep runs `test_command` in the task worktree with a JUnit XML report (`--junitxml`) and a timeout.
+
+- **AC-36** Test results recorded in evidence shall come only from Gatekeep's own runs. Results from the Implementer's `run_tests` calls shall be marked informational and never used for a verdict.
+
+### 9.2 RED verification
+
+- **AC-37** RED passes only if: (a) the diff since INSTRUCT touches only `test_paths`; (b) every new or changed test is collected; (c) every new test fails with an assertion error or `NotImplementedError`, not a collection, import or syntax error; (d) all pre-existing tests still pass; (e) every criterion in the packet is referenced by at least one new test (by name or a marker such as `@pytest.mark.criterion("AC-31")`) **[SPEC-PROPOSED: marker]**.
+- **AC-38** On pass, Gatekeep shall record SHA-256 hashes of each test file touched in RED (the freeze) in evidence.
+
+### 9.3 GREEN verification
+
+- **AC-39** GREEN passes only if: (a) all frozen test files match their recorded hashes; (b) all tests pass; (c) the diff touches only the packet's `write_paths`; (d) no pre-existing test was removed or skipped.
+
+### 9.4 Evidence record
+
+`evidence.json` per round contains: config hash, contract hashes, base commit, RED result, freeze hashes, GREEN result, diff stats, loop counts, no-progress flags.
+
+- **AC-40** `evidence.json` shall be written by Gatekeep only, and its content hash recorded in `state.json`.
+
+## 10. Review (FR-11 to FR-14)
+
+### 10.1 Report schema
+
+```yaml
+task_id: T012
+round: 1
+rubric:
+  - { dimension: coverage, score: 0-100, justification: "...", refs: [AC-31, src/...] }
+  - ...
+overall_score: 0-100
+overall_justification: "..."
+findings:
+  - { id: F-1, severity: blocking|major|minor, target: tests|code|spec,
+      criterion: AC-32, location: "src/...:42", description: "..." }
+verdict: pass|fail
+```
+
+- **AC-41** A report is invalid if any rubric dimension or the overall score lacks a non-empty justification with at least one reference to a criterion ID, file or finding.
+- **AC-42** The verdict shall be `fail` if any finding is `blocking` or `overall_score < review.min_score`; Gatekeep shall reject a report whose verdict contradicts this rule.
+
+### 10.2 Review validation
+
+The Coordinator returns `validate_review(verdict)` with: `valid`, routing per finding (`RED`, `GREEN`, or `BLOCKED`), and reasons.
+
+- **AC-43** Gatekeep shall independently reject a report that cites nonexistent criteria, files or lines, omits an in-scope criterion, or claims test results that contradict evidence — regardless of the Coordinator's verdict.
+- **AC-44** An invalid report returns to REVIEW (bounded by `review_max`). Valid `fail` findings route to RED (tests) or GREEN (code). A valid `pass` goes to GATE.
+- **AC-45** Findings that introduce requirements absent from SPEC/PRD shall be routed to the human as proposals or questions, not to the Implementer.
+
+## 11. Git operations (FR-19 to FR-26)
+
+### 11.1 Branches
+
+- **AC-46** `create_branch(name)` shall succeed only if: the name matches `conventions.branch`; it contains the current task ID and phase; it does not exist; the base branch is clean.
+- **AC-47** Two invalid names in a row shall make Gatekeep build the name from TODO (`feature/<phase>-<task>-task`).
+- **AC-48** Each task shall use one worktree at `GATEKEEP_HOME/projects/<id>/worktrees/<task>` **[SPEC-PROPOSED]**.
+
+### 11.2 Commits
+
+- **AC-49** No commit shall be made on the task branch before the human's gate decision, except human-authored contract commits (§5.3, §12.2).
+- **AC-50** `commit(message)` shall be validated: subject ≤ 72 characters starting with the task ID; body references only criterion IDs belonging to the task; no git trailers. On two failures Gatekeep uses a template message.
+- **AC-51** Commits shall be authored with the user's git identity. **[SPEC-PROPOSED]**
+
+### 11.3 TODO tick
+
+- **AC-52** `tick_todo(task_id)` shall change exactly one line, `- [ ]` → `- [x]`, for the current task, and nothing else. It is allowed only in ACCEPTING.
+
+### 11.4 MEMORY entry
+
+```markdown
+## T012 — 2026-12-14 — Accepted
+- Done: ...
+- Decisions: ...
+- Commits: <first>..<last>
+```
+
+- **AC-53** `append_memory(entry)` shall only append to the end of MEMORY.md; existing bytes shall be unchanged.
+- **AC-54** The entry shall cite only the current task ID, its criterion IDs and commits that exist on the branch.
+
+### 11.5 Merge
+
+- **AC-55** `merge(message)` shall perform a fast-forward-only merge into `git.base_branch`. Any non-fast-forward situation stops as BLOCKED with the reason.
+- **AC-56** Gatekeep shall never push to a remote (NG-7).
+
+### 11.6 Accept and reject sequences
+
+**Accept:** write `decision.md` → `tick_todo` → `append_memory` → `commit` → `merge` → state ACCEPTED.
+**Reject:** write `decision.md` (with note) → `commit` (code + audit artifacts) → Coordinator writes `next.md` → INSTRUCT for round N+1 on the same branch.
+
+- **AC-57** Each step of the accept sequence shall be journaled and idempotent: on resume, completed steps are detected (box already ticked, entry present, commit/merge exists) and skipped.
+
+### 11.7 Audit artifacts (FR-23)
+
+```text
+<audit_dir>/<task>/round-N/
+  instructions.md  review.md  evidence.json  decision.md  next.md  proposals/
+<audit_dir>/<task>/rebaseline-K/
+  contract_diff.json  impact.md
+```
+
+- **AC-58** Every round's directory shall be committed with the decision commit for that round.
+
+## 12. Contract revision (FR-27 to FR-30)
+
+### 12.1 Trigger
+
+- **AC-59** On `resume` of a BLOCKED task, if PRD, SPEC or TODO hashes differ from those recorded, Gatekeep shall enter REBASELINE. If none differ and no `--note` is given, resume is refused.
+
+### 12.2 Human commit and diff
+
+- **AC-60** Gatekeep shall commit the contract changes with the human as author and a template message (`contracts: human revision for <task>`).
+- **AC-61** Gatekeep shall compute `contract_diff.json`: criteria added, changed, removed and unchanged, by ID and text hash; and TODO changes for the current task.
+
+### 12.3 Impact report
+
+```yaml
+task_id: T012
+in_scope: [AC-31, AC-32, AC-33]
+per_criterion:
+  - { id: AC-32, status: changed, tests: rewrite, code: rework }
+restart_stage: RED | GREEN | INSTRUCT
+affected_accepted_tasks: [T009]
+notes: "..."
+```
+
+- **AC-62** The report is valid only if every criterion in `contract_diff.json` is accounted for, every cited ID exists in the new SPEC, and `restart_stage` is the earliest stage required.
+- **AC-63** Only frozen tests tagged with changed or removed criteria shall be unfrozen; all others shall keep their hashes.
+- **AC-64** No human confirmation is required before continuing. The contract diff and impact report shall be shown at the final gate (FR-30).
+- **AC-65** If the current task ID no longer exists in TODO, the task becomes SUPERSEDED: final commit on the branch, no merge.
+
+## 13. Persistence, recovery and overrides (FR-31 to FR-35)
+
+### 13.1 Stores
+
+| Store | Content | Write rule |
+|---|---|---|
+| `tasks/<task>/state.json` | Current state, round, branch, config hash, contract hashes, freeze hashes, loop counters, last checkpoint, accept-step progress | Atomic (write temp + rename) on every transition |
+| `tasks/<task>/events.jsonl` | Every transition, tool call, gate decision, override | Append-only, before and after each step |
+| Checkpoint refs | `refs/gatekeep/<task>/r<N>/<stage>` in target repo | At INSTRUCT, RED_VERIFY pass, GREEN_VERIFY pass, REVIEW_VALIDATE pass |
+| Repo lock | `<target_repo>/.git/gatekeep.lock` (pid, host, start time) | Held while running |
+
+- **AC-66** `state.json` shall never be observed partially written.
+- **AC-67** Checkpoint refs shall not appear in branch history and shall not be pushed.
+
+### 13.2 Interruption
+
+- **AC-68** First SIGINT: cancel the in-flight model request, mark INTERRUPTED with the current step, release the lock, exit. Second SIGINT: exit immediately.
+- **AC-69** On start, a lock whose pid is not alive on the same host shall be treated as stale and the task marked INTERRUPTED.
+
+### 13.3 Resume
+
+- **AC-70** Resume shall check, in order: repo fingerprint; branch head vs recorded; working tree vs last checkpoint; contract hashes. A fingerprint or branch-head mismatch refuses resume. A dirty working tree asks the human to keep (committed as human edit) or discard. A contract change enters REBASELINE.
+- **AC-71** An interrupted model step shall be re-run from the last checkpoint; its partial output shall be discarded after showing the human what will be discarded.
+
+### 13.4 Override commands
+
+| Command | Effect | Guard |
+|---|---|---|
+| `resume <alias> --from <stage>` | Restore that checkpoint and continue | Checkpoint exists; contract hashes match; `--from GREEN` requires a verified RED checkpoint |
+| `rewind <alias> --round N` | Return to start of round N | Later rounds marked `abandoned` in the journal |
+| `restart <alias>` | Archive branch as tag `gatekeep/archive/<branch>/<k>`, recreate branch from base | — |
+| `abandon <alias>` | Final commit marked abandoned; no merge; TODO unchanged | — |
+
+- **AC-72** Every override shall require `--note`, which is journaled and included in the next commit.
+- **AC-73** No override shall delete commits or tags.
+- **AC-74** Killing the process at every step (tested with fake models) and resuming shall yield the same final repo state as an uninterrupted run, with no duplicate accept sub-steps.
+
+## 14. Invariants (PRD §8)
+
+Implemented in code and checked by tests; no configuration can change them.
+
+| ID | Invariant | Enforced by |
+|---|---|---|
+| INV-1 | RED verified and tests frozen before implementation | AC-37, AC-38, AC-39, state machine |
+| INV-2 | Evidence only from Gatekeep runs | AC-36, AC-40, AC-43 |
+| INV-3 | Models never edit PRD/SPEC | AC-13 |
+| INV-4 | TODO single checkbox after acceptance; MEMORY append-only on acceptance | AC-52, AC-53 |
+| INV-5 | Nothing committed before the decision; every decision commits | AC-49, AC-58 |
+| INV-6 | Fast-forward merges only | AC-55 |
+| INV-7 | No history deletion; overrides need a note | AC-72, AC-73 |
+| INV-8 | Every score justified | AC-41 |
+
+- **AC-75** Gatekeep's test suite shall include, for each invariant, at least one test that attempts to violate it and asserts rejection.
+
+## 15. Projects and locks (FR-36 to FR-39)
+
+- **AC-76** `project add <path> --alias X` shall create a random `project_id` (`gk-` + 8 hex), compute the fingerprint (root commit hash + `origin` URL if present), write `.gatekeep/project.yaml` in the target repo, and record the project in `registry.json`.
+- **AC-77** Aliases shall be unique per user. All task commands shall require an alias; there is no implicit current project.
+- **AC-78** `project relink X <path>` shall succeed only if the fingerprint at the new path matches.
+- **AC-79** A second run on a repo holding a live `gatekeep.lock` shall be refused.
+- **AC-80** Starting a run when the user already has `max_active_runs` live runs shall be refused with the list of active runs.
+
+## 16. CLI (FR-17, FR-18, FR-45)
+
+| Command | Purpose |
+|---|---|
+| `project add\|list\|relink\|remove` | Manage projects |
+| `run <alias>` | Start the next eligible task |
+| `status [<alias>\|--all]` | State, active task, last checkpoint, what is awaited |
+| `show <alias>` | Re-display the gate summary |
+| `accept <alias>` | Accept the round |
+| `reject <alias> --note "..."` | Reject with note |
+| `proposal apply\|reject\|defer <alias> <P-nnn>` | Decide proposals |
+| `resume`, `rewind`, `restart`, `abandon` | §13.4 |
+| `trace <alias> [--task T] [--round N]` | Print or page the trace |
+| `config validate` | Validate resolved config |
+
+### 16.1 Gate summary
+
+Shown at GATE, in this order:
+1. Task, round, branch, models used
+2. Criteria → tests → RED/GREEN results (from evidence)
+3. Diff summary (files, lines added/removed)
+4. Review: overall score, justification, findings by severity
+5. Loop counts and any no-progress or retry events
+6. Open proposals
+7. After rebaseline: contract diff and impact report
+
+- **AC-81** The summary shall fit in a standard terminal page for a task with ≤ 5 criteria and ≤ 10 findings, with details available via `show --full`. **[SPEC-PROPOSED]**
+- **AC-82** `reject` without `--note` shall be refused.
+- **AC-83** `accept` and `reject` shall be refused unless the task is in GATE.
+
+## 17. SPEC-proposed items for review
+
+These were not decided during discovery. Confirm, change or reject each.
+
+| # | Item | Section |
+|---|---|---|
+| S-1 | Minimum git version 2.30 | §2 |
+| S-2 | Dependencies limited to httpx, pydantic, PyYAML; no agent framework | §2 |
+| S-3 | TODO line format for criteria and dependencies (adapt to existing conventions) | §5.1 |
+| S-4 | Context size passed as `options.num_ctx` where supported | §6.1 |
+| S-5 | 3 consecutive malformed tool calls fail the step | AC-20 |
+| S-6 | Upheld test objection releases freeze for that test only | AC-33 |
+| S-7 | `pytest.mark.criterion("AC-n")` marker for test-to-criterion traceability | AC-37 |
+| S-8 | Worktree location under `GATEKEEP_HOME` | AC-48 |
+| S-9 | Commits authored with the user's git identity | AC-51 |
+| S-10 | Gate summary page-size target | AC-81 |
+| S-11 | Projects may append to, but not replace, role prompts | AC-88 |
+| S-12 | Wording of all role prompts and mode blocks | §6.3 |
+
+## 18. Traceability (PRD → SPEC)
+
+| PRD | AC |
+|---|---|
+| FR-1, FR-2 | AC-6, AC-7, AC-8 |
+| FR-3 | AC-9 to AC-12 |
+| FR-4, FR-5 | AC-13 to AC-16 |
+| FR-6 | AC-27, AC-28 |
+| FR-7, FR-8 | AC-37, AC-38 |
+| FR-9 | AC-39 |
+| FR-10 | AC-36, AC-40 |
+| FR-11 to FR-13 | AC-41, AC-42 |
+| FR-14 | AC-43 to AC-45 |
+| FR-15 | AC-30 to AC-32 |
+| FR-16 | AC-34, AC-35 |
+| FR-17, FR-18 | AC-81 to AC-83 |
+| FR-19, FR-20 | AC-52 to AC-57 |
+| FR-21 | AC-46 to AC-48 |
+| FR-22 | AC-49 |
+| FR-23 | AC-58 |
+| FR-24 | AC-55 |
+| FR-25 | AC-24, AC-26 |
+| FR-26 | AC-50, AC-52 to AC-54 |
+| FR-27 to FR-30 | AC-59 to AC-65 |
+| FR-31 to FR-35 | AC-66 to AC-74 |
+| FR-36 to FR-39 | AC-76 to AC-80 |
+| FR-40, FR-41 | AC-1, AC-2 |
+| FR-42, FR-43 | AC-3 to AC-5, AC-17 |
+| FR-44, FR-45 | AC-23, AC-87, §16 |
+| FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88 |
+| PRD §8 | AC-75, §14 |
