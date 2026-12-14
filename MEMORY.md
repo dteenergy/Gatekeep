@@ -57,3 +57,8 @@ Entry format:
 - Done: Added Pydantic instruction packets and AC-29 validation for task criteria, test coverage, write paths, and rework human notes.
 - Decisions: none
 - Commits: T008: add instruction packet validation
+
+## T009 — 2026-12-14 — Accepted
+- Done: Added Pydantic review report schemas and verdict validation for justified rubric scores, blocking findings, and minimum scores (AC-41, AC-42).
+- Decisions: none
+- Commits: T009: add review report validation
