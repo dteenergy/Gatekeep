@@ -22,3 +22,8 @@ Entry format:
 - Done: Created the repository scaffold with uv, the Python package layout, pytest configuration and marker registration, the Bash launcher, and example configuration (scaffolding).
 - Decisions: none
 - Commits: T001: add repository scaffold
+
+## T002 — 2026-12-14 — Accepted
+- Done: Added Pydantic configuration schemas, YAML validation, deep layered loading, and project convention overrides (AC-3, AC-6).
+- Decisions: none
+- Commits: T002: add config schema and loader
