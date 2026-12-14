@@ -1,11 +1,12 @@
 """Configuration models and layered loading for Gatekeep."""
 
 from copy import deepcopy
+from fnmatch import fnmatch
 from pathlib import Path
 import re
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 import yaml
 
 
@@ -52,6 +53,48 @@ class TargetWritePaths(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     implementer: list[str] = Field(default_factory=lambda: ["src/**", "tests/**"])
+
+    @model_validator(mode="after")
+    def protect_contract_paths(self) -> "TargetWritePaths":
+        """Reject Implementer write patterns that can reach Gatekeep contracts."""
+        protected_names = {"PRD.md", "SPEC.md", "TODO.md", "MEMORY.md"}
+        protected_paths = {
+            "PRD.md",
+            "SPEC.md",
+            "TODO.md",
+            "MEMORY.md",
+            "docs/PRD.md",
+            "docs/SPEC.md",
+            "docs/TODO.md",
+            "docs/MEMORY.md",
+        }
+        protected_patterns = (
+            "**",
+            "*",
+            "**/*",
+        )
+
+        for pattern in self.implementer:
+            normalized = pattern.replace("\\", "/").rstrip("/")
+            if normalized in protected_patterns:
+                raise ValueError(
+                    "violates invariant: Implementer write paths cannot include "
+                    "contract files: PRD.md, SPEC.md, TODO.md or MEMORY.md"
+                )
+            if any(fnmatch(protected_path, normalized) for protected_path in protected_paths):
+                raise ValueError(
+                    "violates invariant: Implementer write paths cannot include "
+                    "contract files"
+                )
+            if any(
+                contract_name.lower() in normalized.lower()
+                for contract_name in protected_names
+            ):
+                raise ValueError(
+                    "violates invariant: Implementer write paths cannot include "
+                    "contract files"
+                )
+        return self
 
 
 class TargetConfig(BaseModel):
@@ -120,7 +163,17 @@ class ReviewConfig(BaseModel):
         ]
     )
     min_score: int = Field(default=80, ge=0, le=100)
-    blocking_fails_task: bool = True
+    blocking_fails_task: bool = Field(default=True)
+
+    @field_validator("blocking_fails_task")
+    @classmethod
+    def must_keep_blocking_failures(cls, value: bool) -> bool:
+        """Reject configuration that disables blocking review failures."""
+        if value is not True:
+            raise ValueError(
+                "violates invariant: blocking_fails_task must remain true"
+            )
+        return value
 
 
 class MemoryContextConfig(BaseModel):
@@ -202,5 +255,10 @@ def load_config(
         details = []
         for issue in error.errors():
             key = ".".join(str(part) for part in issue["loc"])
-            details.append(f"{key}: {issue['msg']}")
+            message = issue["msg"]
+            if key == "target.write_paths":
+                key = "target.write_paths.implementer"
+            if key.startswith("loops."):
+                message = f"violates invariant: loop limits must remain positive ({message})"
+            details.append(f"{key}: {message}")
         raise ConfigError("; ".join(details)) from error

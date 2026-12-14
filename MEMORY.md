@@ -27,3 +27,8 @@ Entry format:
 - Done: Added Pydantic configuration schemas, YAML validation, deep layered loading, and project convention overrides (AC-3, AC-6).
 - Decisions: none
 - Commits: T002: add config schema and loader
+
+## T003 — 2026-12-14 — Accepted
+- Done: Rejected configuration that disables blocking failures, positive loop limits, or Implementer contract-file write access (AC-4).
+- Decisions: none
+- Commits: T003: reject invariant-weakened config

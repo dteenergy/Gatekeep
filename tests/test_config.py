@@ -91,3 +91,55 @@ def test_project_conventions_override_builtin_patterns(tmp_path: Path) -> None:
     assert config.conventions.task_id == "TASK-[0-9]{2}"
     assert config.conventions.phase_id == "Stage-[0-9]+"
     assert config.conventions.branch.startswith("^work/")
+
+
+@pytest.mark.criterion("AC-4")
+def test_blocking_fail_setting_cannot_be_disabled(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "review:\n  blocking_fails_task: false\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        load_config(user_config=config_path)
+
+    assert "review.blocking_fails_task" in str(error.value)
+    assert "invariant" in str(error.value).lower()
+
+
+@pytest.mark.criterion("AC-4")
+def test_loop_limits_cannot_be_disabled(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "loops:\n"
+        "  red_max: 0\n"
+        "  green_max: 0\n"
+        "  review_max: 0\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        load_config(user_config=config_path)
+
+    message = str(error.value)
+    assert "loops.red_max" in message
+    assert "invariant" in message.lower()
+
+
+@pytest.mark.criterion("AC-4")
+def test_implementer_cannot_write_contract_files(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "target:\n"
+        "  write_paths:\n"
+        "    implementer: [\"**\", \"SPEC.md\", \"PRD.md\"]\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError) as error:
+        load_config(user_config=config_path)
+
+    message = str(error.value)
+    assert "target.write_paths.implementer" in message
+    assert "contract" in message.lower()
