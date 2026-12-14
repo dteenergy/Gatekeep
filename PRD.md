@@ -12,7 +12,7 @@
 
 ## 1. Problem
 
-Coding agents that run on local models can produce useful code, but they are unreliable at following a process. In the v0.1 prototype, models reported RED test results without evidence, mixed tool-call markup into handoff packets, wrote files outside their role, and made review findings that were wrong. Developers who want to automate spec-driven and test-driven development (SDD/TDD) entirely with local models need a tool that:
+Coding agents that run on local models can produce useful code. Furthermore, local models are generally smaller and can benefit from the combined intelligence of multiple models. In an earlier (v0.1) prototype, models reported RED test results without evidence, mixed tool-call markup into handoff packets, wrote files outside their role, and made review findings that were wrong. Developers who want to automate spec-driven and test-driven development (SDD/TDD) entirely with local models need a tool that:
 
 - follows the project's contracts (PRD, SPEC, TODO) instead of improvising,
 - verifies every claim with independent evidence,
