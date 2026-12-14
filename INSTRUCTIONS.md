@@ -19,6 +19,28 @@ This document defines the immutable rules of engagement for developing Gatekeep.
 - Refactor and document.
 - Developer accepts or rejects the task.
 
+### 1.1 RED → GREEN → Refactor (enforced)
+#### RED
+- Write tests only. No implementation code, except minimal stubs that raise `NotImplementedError` when a test cannot be collected without them.
+- Every test references its criterion with `@pytest.mark.criterion("AC-n")`. Every AC of the task has at least one test.
+- Run the tests with `uv run pytest`. The new tests must fail with assertion errors or `NotImplementedError`, not with syntax, import or collection errors. All pre-existing tests must still pass.
+- **Stop and report:** the tests written, which AC each covers, and the pytest output. Wait for me to say "green".
+
+#### GREEN
+- Write the minimum implementation that makes the tests pass.
+- From the moment I approve RED, the task's tests are **frozen**. Do not modify, delete or skip them. If you believe a test is wrong, stop, explain why with reference to SPEC.md, and wait for my decision.
+- Run the full suite with `uv run pytest`. Everything must pass.
+
+#### Refactor
+- Improve structure without changing behaviour. The full suite must still pass.
+- Then check against INSTRUCTIONS.md §2–§3: type hints, Google-style docstrings, pathlib, context managers, Pydantic or dataclasses, no print debugging.
+
+#### Forbidden
+- Implementation before tests, or skipping RED.
+- Changing tests to make them pass.
+- Simplifying the problem to pass a test.
+- Work outside the current task's ACs: no gold-plating, no "while I was here" changes.
+
 ### 2. Core Design Principles
 - **Single Responsibility Principle (SRP):** One module, one class, one job. If a class's purpose cannot be described without using the word "and," it must be split. (e.g., keep test verification separate from test execution, and git validation separate from git execution).
 - **Defensive Programming (Fail-Fast):** Validate inputs immediately. Use custom exceptions for validation errors. Do not swallow exceptions; propagate them up or handle them explicitly.
