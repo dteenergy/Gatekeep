@@ -52,3 +52,8 @@ Entry format:
 - Done: Added first-in-file eligible task selection with checked-dependency enforcement and all-done/blocked reasons (AC-10, AC-11).
 - Decisions: none
 - Commits: T007: add eligible task selection
+
+## T008 — 2026-12-14 — Accepted
+- Done: Added Pydantic instruction packets and AC-29 validation for task criteria, test coverage, write paths, and rework human notes.
+- Decisions: none
+- Commits: T008: add instruction packet validation
