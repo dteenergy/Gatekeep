@@ -15,7 +15,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T004 Install layout and GATEKEEP_HOME — AC-1, AC-2 — depends: T002
 - [x] T005 SPEC.md criterion parser — AC-7 — depends: T001
 - [x] T006 TODO.md task parser — AC-8, AC-9 — depends: T005
-- [ ] T007 Eligible task selection — AC-10, AC-11 — depends: T006
+- [x] T007 Eligible task selection — AC-10, AC-11 — depends: T006
 - [ ] T008 Instruction packet schema and validation — AC-29 — depends: T006
 - [ ] T009 Review report schema and verdict rule — AC-41, AC-42 — depends: T002
 

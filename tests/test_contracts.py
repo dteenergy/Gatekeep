@@ -4,8 +4,10 @@ import pytest
 
 from gatekeep.contracts import (
     ContractParseError,
+    TodoTask,
     parse_spec_criteria,
     parse_todo_tasks,
+    select_next_task,
 )
 
 
@@ -130,3 +132,69 @@ def test_task_with_unknown_criterion_is_ineligible(tmp_path: Path) -> None:
 
     assert tasks[0].eligible is False
     assert tasks[0].criterion_ids == ("AC-99",)
+
+
+@pytest.mark.criterion("AC-10")
+def test_selects_first_unchecked_task_with_checked_dependencies() -> None:
+    tasks = [
+        TodoTask("T001", "Phase1", "Done", True, ("AC-1",), (), True),
+        TodoTask("T002", "Phase1", "Done", True, ("AC-2",), ("T001",), True),
+        TodoTask("T003", "Phase1", "Ready", False, ("AC-3",), ("T002",), True),
+    ]
+
+    selection = select_next_task(tasks)
+
+    assert selection.task is not None
+    assert selection.task.task_id == "T003"
+    assert selection.reason == ""
+
+
+@pytest.mark.criterion("AC-10")
+def test_selects_first_eligible_task_in_file_order() -> None:
+    tasks = [
+        TodoTask("T001", "Phase1", "Ready", False, ("AC-1",), (), True),
+        TodoTask("T002", "Phase1", "Later", False, ("AC-2",), (), True),
+    ]
+
+    selection = select_next_task(tasks)
+
+    assert selection.task is not None
+    assert selection.task.task_id == "T001"
+
+
+@pytest.mark.criterion("AC-10")
+def test_dependency_blocked_task_is_not_selected() -> None:
+    tasks = [
+        TodoTask("T001", "Phase1", "Unchecked dependency", False, ("AC-1",), (), True),
+        TodoTask("T002", "Phase1", "Dependent", False, ("AC-2",), ("T001",), True),
+    ]
+
+    selection = select_next_task(tasks)
+
+    assert selection.task.task_id == "T001"
+
+
+@pytest.mark.criterion("AC-11")
+def test_no_eligible_task_reports_all_done() -> None:
+    tasks = [
+        TodoTask("T001", "Phase1", "Done", True, ("AC-1",), (), True),
+        TodoTask("T002", "Phase1", "Done too", True, ("AC-2",), (), True),
+    ]
+
+    selection = select_next_task(tasks)
+
+    assert selection.task is None
+    assert selection.reason == "all done"
+
+
+@pytest.mark.criterion("AC-11")
+def test_no_eligible_task_reports_dependencies() -> None:
+    tasks = [
+        TodoTask("T001", "Phase1", "Unknown criterion", False, ("AC-99",), (), False),
+        TodoTask("T002", "Phase1", "Waiting", False, ("AC-2",), ("T001",), True),
+    ]
+
+    selection = select_next_task(tasks)
+
+    assert selection.task is None
+    assert "blocked by dependencies" in selection.reason

@@ -211,3 +211,37 @@ def parse_todo_tasks(
                 tasks[-1] = current_task
 
     return tasks
+
+
+@dataclass(frozen=True)
+class TaskSelection:
+    """Result of selecting the next TODO task."""
+
+    task: TodoTask | None
+    reason: str
+
+
+def select_next_task(tasks: list[TodoTask]) -> TaskSelection:
+    """Select the first eligible unchecked task whose dependencies are checked."""
+    checked_ids = {
+        task.task_id
+        for task in tasks
+        if task.checked
+    }
+
+    for task in tasks:
+        if task.checked or not task.eligible:
+            continue
+        if all(
+            dependency_id in checked_ids
+            for dependency_id in task.dependencies
+        ):
+            return TaskSelection(task=task, reason="")
+
+    if tasks and all(task.checked for task in tasks):
+        return TaskSelection(task=None, reason="all done")
+
+    return TaskSelection(
+        task=None,
+        reason="no eligible task: blocked by dependencies",
+    )

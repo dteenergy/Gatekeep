@@ -47,3 +47,8 @@ Entry format:
 - Done: Added TODO task parsing for phase, checkbox state, criterion IDs, dependencies, custom patterns, sub-lines, and unknown-criterion ineligibility (AC-8, AC-9).
 - Decisions: Indented sub-lines contribute criterion IDs to their nearest task.
 - Commits: T006: add TODO task parser
+
+## T007 — 2026-12-14 — Accepted
+- Done: Added first-in-file eligible task selection with checked-dependency enforcement and all-done/blocked reasons (AC-10, AC-11).
+- Decisions: none
+- Commits: T007: add eligible task selection
