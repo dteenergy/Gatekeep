@@ -32,3 +32,8 @@ Entry format:
 - Done: Rejected configuration that disables blocking failures, positive loop limits, or Implementer contract-file write access (AC-4).
 - Decisions: none
 - Commits: T003: reject invariant-weakened config
+
+## T004 — 2026-12-14 — Accepted
+- Done: Added install/state path resolution, GATEKEEP_HOME precedence, and allowed-write-root enforcement (AC-1, AC-2).
+- Decisions: none
+- Commits: T004: add install layout and state paths
