@@ -17,3 +17,8 @@ Entry format:
 ---
 
 <!-- Entries start below this line. Newest last. -->
+
+## T001 — 2026-12-14 — Accepted
+- Done: Created the repository scaffold with uv, the Python package layout, pytest configuration and marker registration, the Bash launcher, and example configuration (scaffolding).
+- Decisions: none
+- Commits: T001: add repository scaffold

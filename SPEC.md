@@ -36,7 +36,7 @@ Gatekeep v1 is a per-user Python CLI that drives three local models (Coordinator
 ```text
 <install_dir>/                 # any directory the user chooses
   gatekeep                     # bash entry point
-  gatekeep/                    # Python package
+  src/gatekeep/                # Python package
   config.example.yaml
   config.yaml                  # user defaults (git-ignored)
   state/                       # default GATEKEEP_HOME

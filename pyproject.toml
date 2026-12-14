@@ -1,0 +1,27 @@
+[project]
+name = "gatekeep"
+version = "0.1.0"
+description = "Spec-driven, test-driven coding loop for local models"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx",
+    "pydantic>=2",
+    "PyYAML",
+    "loguru",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[project.scripts]
+gatekeep = "gatekeep.cli:main"
+
+[tool.pytest.ini_options]
+markers = [
+    "criterion(id): acceptance criterion covered by a test",
+]
+
+[tool.uv]
+package = true

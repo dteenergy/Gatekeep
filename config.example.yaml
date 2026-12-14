@@ -1,0 +1,43 @@
+endpoint: http://localhost:11434/v1
+request_timeout_s: 600
+max_active_runs: 1
+
+roles:
+  coordinator: { model: "your-coordinator-model", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+  implementer: { model: "your-implementer-model", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+  reviewer: { model: "your-reviewer-model", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+
+target:
+  contracts:
+    prd: PRD.md
+    spec: SPEC.md
+    todo: TODO.md
+    memory: MEMORY.md
+  test_command: "uv run pytest"
+  write_paths:
+    implementer: ["src/**", "tests/**"]
+  test_paths: ["tests/**"]
+
+conventions:
+  criterion_id: 'AC-[0-9]+'
+  task_id: 'T[0-9]{3}'
+  phase_id: 'Phase[0-9]+'
+  branch: '^feature/Phase\d+-T\d{3}-[A-Za-z0-9-]{1,40}$'
+
+git:
+  base_branch: main
+  audit_dir: .gatekeep
+
+loops:
+  red_max: 2
+  green_max: 3
+  review_max: 2
+
+review:
+  rubric: [coverage, test_adequacy, conformance, scope, code_quality]
+  min_score: 80
+  blocking_fails_task: true
+
+memory_context:
+  last_n: 10
+  include_dependencies: true

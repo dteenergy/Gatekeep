@@ -5,7 +5,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase0 — Project setup
 
-- [ ] T001 Repository scaffold — AC: none (scaffolding) — depends: none
+- [x] T001 Repository scaffold — AC: none (scaffolding) — depends: none
   - pyproject.toml with uv, package layout, `gatekeep` bash entry point, pytest config, `criterion` marker registered, `conftest.py`, `config.example.yaml`.
 
 ## Phase1 — Configuration and contracts
