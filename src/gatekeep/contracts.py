@@ -2,10 +2,24 @@
 
 from pathlib import Path
 import re
+from dataclasses import dataclass
 
 
 class ContractParseError(Exception):
     """Raised when a contract cannot be parsed."""
+
+
+@dataclass(frozen=True)
+class TodoTask:
+    """One task parsed from TODO.md."""
+
+    task_id: str
+    phase: str
+    title: str
+    checked: bool
+    criterion_ids: tuple[str, ...]
+    dependencies: tuple[str, ...]
+    eligible: bool = True
 
 
 def parse_spec_criteria(
@@ -76,3 +90,124 @@ def parse_spec_criteria(
         criteria[criterion_id] = criterion_text
 
     return criteria
+
+
+def parse_todo_tasks(
+    todo_path: Path,
+    spec_criteria: dict[str, str],
+    task_pattern: str = r"T[0-9]{3}",
+    phase_pattern: str = r"Phase[0-9]+",
+    criterion_pattern: str = r"AC-[0-9]+",
+) -> list[TodoTask]:
+    """Extract tasks from TODO.md and mark tasks with unknown criteria."""
+    if not todo_path.is_file():
+        raise ContractParseError(f"TODO file not found: {todo_path}")
+
+    try:
+        with todo_path.open("r", encoding="utf-8") as todo_file:
+            text = todo_file.read()
+    except OSError as error:
+        raise ContractParseError(
+            f"cannot read TODO file {todo_path}: {error}"
+        ) from error
+
+    try:
+        task_regex = re.compile(task_pattern)
+        phase_regex = re.compile(phase_pattern)
+        criterion_regex = re.compile(criterion_pattern)
+    except re.error as error:
+        raise ContractParseError(
+            f"invalid TODO parsing pattern: {error}"
+        ) from error
+
+    lines = text.splitlines()
+    tasks: list[TodoTask] = []
+    current_phase = ""
+    current_task: TodoTask | None = None
+
+    task_line_regex = re.compile(
+        r"^-\s+\[([ xX])\]\s+(.*?)\s*$"
+    )
+
+    for line in lines:
+        heading_match = re.search(r"^#{1,6}\s+(.+)$", line)
+        if heading_match:
+            phase_match = phase_regex.search(heading_match.group(1))
+            if phase_match:
+                current_phase = phase_match.group(0)
+            continue
+
+        task_match = task_line_regex.match(line)
+        if task_match:
+            task_line = task_match.group(2)
+            task_id_match = task_regex.search(task_line)
+            if task_id_match is None:
+                current_task = None
+                continue
+
+            task_id = task_id_match.group(0)
+            remainder = task_line[task_id_match.end():].strip()
+            remainder = remainder.lstrip(" \t—:-")
+
+            criterion_ids = tuple(
+                dict.fromkeys(criterion_regex.findall(task_line))
+            )
+
+            dependency_ids: tuple[str, ...] = ()
+            dependency_match = re.search(
+                r"—\s*depends:\s*(.+?)\s*$",
+                task_line,
+            )
+            if dependency_match:
+                dependency_text = dependency_match.group(1).strip()
+                if dependency_text.lower() != "none":
+                    dependency_ids = tuple(
+                        dict.fromkeys(task_regex.findall(dependency_text))
+                    )
+
+            title = remainder
+            if " — " in remainder:
+                title = remainder.split(" — ", 1)[0].strip()
+
+            eligible = all(
+                criterion_id in spec_criteria
+                for criterion_id in criterion_ids
+            )
+            current_task = TodoTask(
+                task_id=task_id,
+                phase=current_phase,
+                title=title,
+                checked=task_match.group(1).lower() == "x",
+                criterion_ids=criterion_ids,
+                dependencies=dependency_ids,
+                eligible=eligible,
+            )
+            tasks.append(current_task)
+            continue
+
+        if current_task is not None and line.startswith(("  ", "\t")):
+            sub_line_ids = tuple(
+                dict.fromkeys(criterion_regex.findall(line))
+            )
+            if sub_line_ids:
+                all_ids = tuple(
+                    dict.fromkeys(
+                        current_task.criterion_ids + sub_line_ids
+                    )
+                )
+                eligible = all(
+                    criterion_id in spec_criteria
+                    for criterion_id in all_ids
+                )
+                current_task = TodoTask(
+                    task_id=current_task.task_id,
+                    phase=current_task.phase,
+                    title=current_task.title,
+                    checked=current_task.checked,
+                    criterion_ids=all_ids,
+                    dependencies=current_task.dependencies,
+                    eligible=eligible,
+                )
+                tasks[-1] = current_task
+
+    return tasks

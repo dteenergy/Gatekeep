@@ -2,7 +2,11 @@ from pathlib import Path
 
 import pytest
 
-from gatekeep.contracts import ContractParseError, parse_spec_criteria
+from gatekeep.contracts import (
+    ContractParseError,
+    parse_spec_criteria,
+    parse_todo_tasks,
+)
 
 
 @pytest.mark.criterion("AC-7")
@@ -59,3 +63,70 @@ def test_missing_spec_file_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ContractParseError, match="missing-SPEC.md"):
         parse_spec_criteria(spec_path)
+
+
+@pytest.mark.criterion("AC-8")
+def test_todo_parser_extracts_fields_phase_and_checkbox(tmp_path: Path) -> None:
+    todo_path = tmp_path / "TODO.md"
+    todo_path.write_text(
+        "## Phase1 — Configuration\n\n"
+        "- [ ] T012 Dashboard — AC-31, AC-32 — depends: T010, T011\n"
+        "  - Extra detail AC-33\n"
+        "- [x] T013 Complete — AC-34 — depends: none\n",
+        encoding="utf-8",
+    )
+
+    tasks = parse_todo_tasks(
+        todo_path,
+        spec_criteria={"AC-31": "", "AC-32": "", "AC-33": "", "AC-34": ""},
+    )
+
+    assert len(tasks) == 2
+    assert tasks[0].task_id == "T012"
+    assert tasks[0].phase == "Phase1"
+    assert tasks[0].title == "Dashboard"
+    assert tasks[0].checked is False
+    assert tasks[0].criterion_ids == ("AC-31", "AC-32", "AC-33")
+    assert tasks[0].dependencies == ("T010", "T011")
+    assert tasks[1].checked is True
+
+
+@pytest.mark.criterion("AC-8")
+def test_todo_parser_supports_custom_patterns(tmp_path: Path) -> None:
+    todo_path = tmp_path / "TODO.md"
+    todo_path.write_text(
+        "## Stage2 — Work\n\n"
+        "- [ ] TASK-12 Custom — REQ-7 — depends: TASK-10\n",
+        encoding="utf-8",
+    )
+
+    tasks = parse_todo_tasks(
+        todo_path,
+        spec_criteria={"REQ-7": ""},
+        task_pattern=r"TASK-[0-9]+",
+        phase_pattern=r"Stage[0-9]+",
+        criterion_pattern=r"REQ-[0-9]+",
+    )
+
+    assert tasks[0].task_id == "TASK-12"
+    assert tasks[0].phase == "Stage2"
+    assert tasks[0].criterion_ids == ("REQ-7",)
+    assert tasks[0].dependencies == ("TASK-10",)
+
+
+@pytest.mark.criterion("AC-9")
+def test_task_with_unknown_criterion_is_ineligible(tmp_path: Path) -> None:
+    todo_path = tmp_path / "TODO.md"
+    todo_path.write_text(
+        "## Phase1 — Work\n\n"
+        "- [ ] T009 Unknown — AC-99 — depends: none\n",
+        encoding="utf-8",
+    )
+
+    tasks = parse_todo_tasks(
+        todo_path,
+        spec_criteria={"AC-7": ""},
+    )
+
+    assert tasks[0].eligible is False
+    assert tasks[0].criterion_ids == ("AC-99",)

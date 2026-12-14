@@ -42,3 +42,8 @@ Entry format:
 - Done: Added SPEC criterion extraction with configurable patterns, heading-aware boundaries, and duplicate/missing-file errors (AC-7).
 - Decisions: Criterion text begins on the Markdown line containing the ID.
 - Commits: T005: add SPEC criterion parser
+
+## T006 — 2026-12-14 — Accepted
+- Done: Added TODO task parsing for phase, checkbox state, criterion IDs, dependencies, custom patterns, sub-lines, and unknown-criterion ineligibility (AC-8, AC-9).
+- Decisions: Indented sub-lines contribute criterion IDs to their nearest task.
+- Commits: T006: add TODO task parser
