@@ -1,0 +1,68 @@
+# ---------------------------------------------------------------
+# Gatekeep: local state and user config (never commit)
+# The install directory is the clone, so runtime data lives here.
+# ---------------------------------------------------------------
+/state/
+/config.yaml
+!/config.example.yaml
+*.lock
+.gatekeep-run/
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.python-version
+
+# ---------------------------------------------------------------
+# Testing, coverage, type checking, linting
+# ---------------------------------------------------------------
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Throwaway repos created by Gatekeep's own test suite
+/tests/_tmp/
+/tests/fixtures/_generated/
+
+# ---------------------------------------------------------------
+# Secrets and local environment
+# ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------
+# Editors and OS
+# ---------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# ---------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------
+*.log
