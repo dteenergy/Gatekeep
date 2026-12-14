@@ -37,3 +37,8 @@ Entry format:
 - Done: Added install/state path resolution, GATEKEEP_HOME precedence, and allowed-write-root enforcement (AC-1, AC-2).
 - Decisions: none
 - Commits: T004: add install layout and state paths
+
+## T005 — 2026-12-14 — Accepted
+- Done: Added SPEC criterion extraction with configurable patterns, heading-aware boundaries, and duplicate/missing-file errors (AC-7).
+- Decisions: Criterion text begins on the Markdown line containing the ID.
+- Commits: T005: add SPEC criterion parser
