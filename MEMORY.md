@@ -62,3 +62,8 @@ Entry format:
 - Done: Added Pydantic review report schemas and verdict validation for justified rubric scores, blocking findings, and minimum scores (AC-41, AC-42).
 - Decisions: none
 - Commits: T009: add review report validation
+
+## T010 — 2026-12-15 — Accepted
+- Done: Added the deterministic task state machine with scripted fake-model tests, skip rejection, and atomic transition persistence (AC-27, AC-28).
+- Decisions: None beyond the explicit SPEC state graph and atomic temp-file rename.
+- Commits: T010: add task state machine
