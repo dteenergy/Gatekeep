@@ -31,8 +31,8 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T014 Tool registry and role permissions — AC-19, AC-24, AC-26 — depends: T010
 - [x] T015 Path safety and contract write protection — AC-13, AC-25 — depends: T014
 - [x] T016 Test runner with evidence-only results — AC-36 — depends: T014
-- [ ] T017 RED verification and test freeze — AC-37, AC-38 — depends: T016
-- [ ] T018 GREEN verification — AC-39 — depends: T017
+- [x] T017 RED verification and test freeze — AC-37, AC-38 — depends: T016
+- [x] T018 GREEN verification — AC-39 — depends: T017
 - [ ] T019 Evidence record — AC-40 — depends: T018
 - [ ] T020 Review validation and finding routing — AC-43, AC-44, AC-45 — depends: T009, T019
 - [ ] T021 Contract proposals — AC-14, AC-15, AC-16 — depends: T015

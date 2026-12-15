@@ -97,3 +97,8 @@ Entry format:
 - Done: Added evidence-only test result classification, JUnit requirements, timeout rejection, and informational Implementer-run marking (AC-36).
 - Decisions: Only Gatekeep-owned, non-timed-out JUnit runs qualify for verdict evidence.
 - Commits: T016: add evidence-only test runner
+
+## T017+T018 — 2026-12-15 — Accepted
+- Done: Added combined RED/GREEN verification with test-only RED scope, collection/failure/criterion checks, SHA-256 test freeze, green-suite scope, and removed/skipped-test rejection (AC-37, AC-38, AC-39).
+- Decisions: This is an approved one-off combined task; one freeze map and scope matcher serve both phases.
+- Commits: T017+T018: add RED and GREEN verification
