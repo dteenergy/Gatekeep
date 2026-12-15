@@ -24,7 +24,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T010 State machine with scripted fake models — AC-27, AC-28 — depends: T008, T009
 - [x] T011 Loop limits and no-progress detection — AC-30, AC-31, AC-32 — depends: T010
 - [x] T012 BLOCKED state and spec questions — AC-34, AC-35 — depends: T010
-- [ ] T013 Test objections — AC-33 — depends: T012
+- [x] T013 Test objections — AC-33 — depends: T012
 
 ## Phase3 — Tools, verifiers and git
 

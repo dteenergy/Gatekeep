@@ -77,3 +77,8 @@ Entry format:
 - Done: Added spec-question BLOCKED deliverables for all roles and human-resume-only exit to AWAIT_CONTRACTS (AC-34, AC-35).
 - Decisions: Persisted the BLOCKED question, source, criterion IDs, evidence, and proposals atomically in state.json.
 - Commits: T012: add BLOCKED spec questions
+
+## T013 — 2026-12-15 — Accepted
+- Done: Added test-objection handling for upheld objections, silent-SPEC BLOCKED outcomes, and one-test freeze release (AC-33).
+- Decisions: Only the objected frozen test is released; all other frozen tests remain unchanged.
+- Commits: T013: add test objection handling
