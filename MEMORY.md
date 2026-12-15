@@ -127,3 +127,8 @@ Entry format:
 - Done: Added commit timing, message, trailer, criterion, fallback, and user identity validation (AC-49, AC-50, AC-51).
 - Decisions: Two failed commit-message validations use the template `T023: complete task T023`.
 - Commits: T023: add commit rules
+
+## T024 — 2026-12-15 — Accepted
+- Done: Added ACCEPTING-only TODO ticking and append-only MEMORY validation for task, criterion, and commit references (AC-52, AC-53, AC-54).
+- Decisions: TODO mutation changes exactly one matching checkbox; MEMORY existing bytes are preserved.
+- Commits: T024: add acceptance records
