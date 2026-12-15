@@ -67,3 +67,8 @@ Entry format:
 - Done: Added the deterministic task state machine with scripted fake-model tests, skip rejection, and atomic transition persistence (AC-27, AC-28).
 - Decisions: None beyond the explicit SPEC state graph and atomic temp-file rename.
 - Commits: T010: add task state machine
+
+## T011 — 2026-12-15 — Accepted
+- Done: Added per-stage retry limits, consecutive diff/failure no-progress detection, and BLOCKED evidence mapping (AC-30, AC-31, AC-32).
+- Decisions: Loop counters and no-progress history are tracked separately per stage.
+- Commits: T011: add loop limits and no-progress detection
