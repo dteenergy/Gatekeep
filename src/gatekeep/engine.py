@@ -72,6 +72,7 @@ class TaskEngine:
         self.state_file = Path(state_file)
         self.model = model
         self.state = state
+        self.blocked_deliverable: dict[str, object] = {}
 
     def _persist(self) -> None:
         """Atomically persist the current state to state.json."""
@@ -80,7 +81,10 @@ class TaskEngine:
             f".{self.state_file.name}.tmp"
         )
         with temporary_file.open("w", encoding="utf-8") as state_stream:
-            json.dump({"state": self.state.value}, state_stream)
+            payload = {"state": self.state.value}
+            if self.blocked_deliverable:
+                payload["blocked_deliverable"] = self.blocked_deliverable
+            json.dump(payload, state_stream)
             state_stream.flush()
         temporary_file.replace(self.state_file)
 
@@ -94,4 +98,40 @@ class TaskEngine:
             )
 
         self.state = state_actions[action]
+        self._persist()
+
+    def raise_spec_question(
+        self,
+        source: str,
+        criterion_ids: tuple[str, ...],
+        question: str,
+        evidence: str,
+        proposals: tuple[str, ...],
+    ) -> None:
+        """Move to BLOCKED and record the spec-question deliverable."""
+        if source not in {"Coordinator", "Implementer", "Reviewer"}:
+            raise EngineError(f"invalid spec-question source: {source}")
+        if not question.strip():
+            raise EngineError("spec question cannot be empty")
+        if not evidence.strip():
+            raise EngineError("spec question evidence cannot be empty")
+
+        self.blocked_deliverable = {
+            "source": source,
+            "criterion_ids": tuple(criterion_ids),
+            "question": question,
+            "evidence": evidence,
+            "proposals": tuple(proposals),
+        }
+        self.state = TaskState.BLOCKED
+        self._persist()
+
+    def resume(self) -> None:
+        """Resume a BLOCKED task only through the human resume action."""
+        if self.state != TaskState.BLOCKED:
+            raise EngineError(
+                f"resume is only allowed from BLOCKED; current state is "
+                f"{self.state.value}"
+            )
+        self.state = TaskState.AWAIT_CONTRACTS
         self._persist()

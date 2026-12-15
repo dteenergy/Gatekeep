@@ -72,3 +72,8 @@ Entry format:
 - Done: Added per-stage retry limits, consecutive diff/failure no-progress detection, and BLOCKED evidence mapping (AC-30, AC-31, AC-32).
 - Decisions: Loop counters and no-progress history are tracked separately per stage.
 - Commits: T011: add loop limits and no-progress detection
+
+## T012 — 2026-12-15 — Accepted
+- Done: Added spec-question BLOCKED deliverables for all roles and human-resume-only exit to AWAIT_CONTRACTS (AC-34, AC-35).
+- Decisions: Persisted the BLOCKED question, source, criterion IDs, evidence, and proposals atomically in state.json.
+- Commits: T012: add BLOCKED spec questions
