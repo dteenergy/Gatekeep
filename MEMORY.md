@@ -117,3 +117,8 @@ Entry format:
 - Done: Added contract proposal validation, open audit storage, apply/reject/defer gate decisions, and separate human-author apply metadata (AC-14, AC-15, AC-16).
 - Decisions: Proposals require unified-diff hunks and explicit criterion/added-criterion validation.
 - Commits: T021: add contract proposals
+
+## T022 — 2026-12-15 — Accepted
+- Done: Added task branch validation, TODO-derived fallback naming, and GATEKEEP_HOME worktree layout (AC-46, AC-47, AC-48).
+- Decisions: Two invalid Coordinator names trigger the TODO-derived fallback branch.
+- Commits: T022: add task branches and worktrees
