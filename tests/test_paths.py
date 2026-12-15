@@ -7,6 +7,11 @@ from gatekeep.paths import (
     ensure_write_allowed,
     resolve_gatekeep_paths,
 )
+from gatekeep.safety import (
+    PathSafetyError,
+    reject_contract_write,
+    resolve_repo_path,
+)
 
 
 @pytest.mark.criterion("AC-1")
@@ -81,3 +86,51 @@ def test_write_outside_allowed_roots_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="outside"):
         ensure_write_allowed(outside_path, allowed_roots)
+
+
+@pytest.mark.criterion("AC-25")
+def test_dot_dot_escape_is_rejected(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+
+    with pytest.raises(PathSafetyError, match="escape"):
+        resolve_repo_path(repo_root, "../outside.py")
+
+
+@pytest.mark.criterion("AC-25")
+def test_symlink_escape_is_rejected(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (repo_root / "linked").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(PathSafetyError, match="symlink|escape"):
+        resolve_repo_path(repo_root, "linked/file.py")
+
+
+@pytest.mark.criterion("AC-25")
+def test_symlink_within_repo_is_allowed(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    (repo_root / "src").mkdir(parents=True)
+    (repo_root / "linked").symlink_to(repo_root / "src", target_is_directory=True)
+
+    resolved = resolve_repo_path(repo_root, "linked/module.py")
+
+    assert resolved.is_relative_to(repo_root.resolve())
+
+
+@pytest.mark.criterion("AC-13")
+@pytest.mark.parametrize("contract_name", ["PRD.md", "SPEC.md"])
+def test_contract_write_is_rejected_and_traced(
+    tmp_path: Path,
+    contract_name: str,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+
+    trace = reject_contract_write(repo_root, contract_name)
+
+    assert trace.tool == "write_file"
+    assert trace.path == contract_name
+    assert "contract" in trace.reason.lower()

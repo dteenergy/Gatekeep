@@ -87,3 +87,8 @@ Entry format:
 - Done: Added role/state tool permissions, unknown-tool denial, and an explicit no-shell registry (AC-19, AC-24, AC-26).
 - Decisions: Git and contract tools carry explicit state restrictions in addition to role permissions.
 - Commits: T014: add tool registry and permissions
+
+## T015 — 2026-12-15 — Accepted
+- Done: Added repo-relative path resolution, symlink escape rejection, and PRD/SPEC contract-write tracing (AC-13, AC-25).
+- Decisions: Internal symlinks remain allowed; escape paths are rejected and audited.
+- Commits: T015: add path safety and contract protection
