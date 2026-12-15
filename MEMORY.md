@@ -147,3 +147,8 @@ Entry format:
 - Done: Added atomic task state replacement, append-only event journaling, and immutable resolved config snapshots (AC-5, AC-66).
 - Decisions: State updates merge existing fields; config snapshots never change after first write.
 - Commits: T027: add atomic persistence
+
+## T028 — 2026-12-15 — Accepted
+- Done: Added Gatekeep checkpoint refs for INSTRUCT, RED_VERIFY, GREEN_VERIFY, and REVIEW_VALIDATE, excluding branch history and remote pushes (AC-67).
+- Decisions: Checkpoint refs use `refs/gatekeep/<task>/r<N>/<stage>` exactly.
+- Commits: T028: add checkpoint refs
