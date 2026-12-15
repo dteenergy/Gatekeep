@@ -92,3 +92,8 @@ Entry format:
 - Done: Added repo-relative path resolution, symlink escape rejection, and PRD/SPEC contract-write tracing (AC-13, AC-25).
 - Decisions: Internal symlinks remain allowed; escape paths are rejected and audited.
 - Commits: T015: add path safety and contract protection
+
+## T016 — 2026-12-15 — Accepted
+- Done: Added evidence-only test result classification, JUnit requirements, timeout rejection, and informational Implementer-run marking (AC-36).
+- Decisions: Only Gatekeep-owned, non-timed-out JUnit runs qualify for verdict evidence.
+- Commits: T016: add evidence-only test runner
