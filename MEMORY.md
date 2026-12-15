@@ -107,3 +107,8 @@ Entry format:
 - Done: Added Gatekeep-owned evidence.json creation, required-field validation, atomic writes, and evidence content hash linkage in state.json (AC-40).
 - Decisions: Evidence and state writes use temporary files plus rename for atomicity.
 - Commits: T019: add evidence record
+
+## T020 — 2026-12-15 — Accepted
+- Done: Added independent review validation and finding routing for nonexistent/omitted/contradictory reports, RED/GREEN routes, and spec findings to BLOCKED (AC-43, AC-44, AC-45).
+- Decisions: Invalid reports return to REVIEW up to the configured retry bound.
+- Commits: T020: add review routing

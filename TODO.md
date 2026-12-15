@@ -34,7 +34,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T017 RED verification and test freeze — AC-37, AC-38 — depends: T016
 - [x] T018 GREEN verification — AC-39 — depends: T017
 - [x] T019 Evidence record — AC-40 — depends: T018
-- [ ] T020 Review validation and finding routing — AC-43, AC-44, AC-45 — depends: T009, T019
+- [x] T020 Review validation and finding routing — AC-43, AC-44, AC-45 — depends: T009, T019
 - [ ] T021 Contract proposals — AC-14, AC-15, AC-16 — depends: T015
 - [ ] T022 Task branches and worktrees — AC-46, AC-47, AC-48 — depends: T014
 - [ ] T023 Commit rules and messages — AC-49, AC-50, AC-51 — depends: T022
