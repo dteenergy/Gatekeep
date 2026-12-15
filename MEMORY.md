@@ -142,3 +142,8 @@ Entry format:
 - Done: Added accept/reject sequence progress, idempotent resume behavior, and round audit-directory inclusion in decision commits (AC-57, AC-58).
 - Decisions: Reject returns to INSTRUCT after audit commit and next-instructions creation.
 - Commits: T026: add accept/reject sequences
+
+## T027 — 2026-12-15 — Accepted
+- Done: Added atomic task state replacement, append-only event journaling, and immutable resolved config snapshots (AC-5, AC-66).
+- Decisions: State updates merge existing fields; config snapshots never change after first write.
+- Commits: T027: add atomic persistence

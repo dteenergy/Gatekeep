@@ -44,7 +44,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase4 — Persistence, recovery and rebaseline
 
-- [ ] T027 Atomic task state, journal, config snapshot — AC-5, AC-66 — depends: T010
+- [x] T027 Atomic task state, journal, config snapshot — AC-5, AC-66 — depends: T010
 - [ ] T028 Checkpoint refs — AC-67 — depends: T027, T022
 - [ ] T029 Repo lock and interruption handling — AC-68, AC-69, AC-79 — depends: T027
 - [ ] T030 Resume checks and step re-run — AC-70, AC-71 — depends: T028, T029
