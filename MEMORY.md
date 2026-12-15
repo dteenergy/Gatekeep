@@ -137,3 +137,8 @@ Entry format:
 - Done: Added fast-forward-only merge decisions, conflict/non-FF BLOCKED errors, and no-push enforcement (AC-55, AC-56).
 - Decisions: Push requests are ignored and recorded with `pushed=False`.
 - Commits: T025: add fast-forward merge
+
+## T026 — 2026-12-15 — Accepted
+- Done: Added accept/reject sequence progress, idempotent resume behavior, and round audit-directory inclusion in decision commits (AC-57, AC-58).
+- Decisions: Reject returns to INSTRUCT after audit commit and next-instructions creation.
+- Commits: T026: add accept/reject sequences
