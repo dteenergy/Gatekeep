@@ -39,7 +39,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T022 Task branches and worktrees — AC-46, AC-47, AC-48 — depends: T014
 - [x] T023 Commit rules and messages — AC-49, AC-50, AC-51 — depends: T022
 - [x] T024 TODO tick and MEMORY append — AC-52, AC-53, AC-54 — depends: T023
-- [ ] T025 Fast-forward merge, no push — AC-55, AC-56 — depends: T023
+- [x] T025 Fast-forward merge, no push — AC-55, AC-56 — depends: T023
 - [ ] T026 Accept and reject sequences with audit artifacts — AC-57, AC-58 — depends: T024, T025
 
 ## Phase4 — Persistence, recovery and rebaseline

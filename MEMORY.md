@@ -132,3 +132,8 @@ Entry format:
 - Done: Added ACCEPTING-only TODO ticking and append-only MEMORY validation for task, criterion, and commit references (AC-52, AC-53, AC-54).
 - Decisions: TODO mutation changes exactly one matching checkbox; MEMORY existing bytes are preserved.
 - Commits: T024: add acceptance records
+
+## T025 — 2026-12-15 — Accepted
+- Done: Added fast-forward-only merge decisions, conflict/non-FF BLOCKED errors, and no-push enforcement (AC-55, AC-56).
+- Decisions: Push requests are ignored and recorded with `pushed=False`.
+- Commits: T025: add fast-forward merge
