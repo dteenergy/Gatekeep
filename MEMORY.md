@@ -112,3 +112,8 @@ Entry format:
 - Done: Added independent review validation and finding routing for nonexistent/omitted/contradictory reports, RED/GREEN routes, and spec findings to BLOCKED (AC-43, AC-44, AC-45).
 - Decisions: Invalid reports return to REVIEW up to the configured retry bound.
 - Commits: T020: add review routing
+
+## T021 — 2026-12-15 — Accepted
+- Done: Added contract proposal validation, open audit storage, apply/reject/defer gate decisions, and separate human-author apply metadata (AC-14, AC-15, AC-16).
+- Decisions: Proposals require unified-diff hunks and explicit criterion/added-criterion validation.
+- Commits: T021: add contract proposals
