@@ -82,3 +82,8 @@ Entry format:
 - Done: Added test-objection handling for upheld objections, silent-SPEC BLOCKED outcomes, and one-test freeze release (AC-33).
 - Decisions: Only the objected frozen test is released; all other frozen tests remain unchanged.
 - Commits: T013: add test objection handling
+
+## T014 — 2026-12-15 — Accepted
+- Done: Added role/state tool permissions, unknown-tool denial, and an explicit no-shell registry (AC-19, AC-24, AC-26).
+- Decisions: Git and contract tools carry explicit state restrictions in addition to role permissions.
+- Commits: T014: add tool registry and permissions

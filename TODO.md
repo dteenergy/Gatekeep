@@ -28,7 +28,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase3 — Tools, verifiers and git
 
-- [ ] T014 Tool registry and role permissions — AC-19, AC-24, AC-26 — depends: T010
+- [x] T014 Tool registry and role permissions — AC-19, AC-24, AC-26 — depends: T010
 - [ ] T015 Path safety and contract write protection — AC-13, AC-25 — depends: T014
 - [ ] T016 Test runner with evidence-only results — AC-36 — depends: T014
 - [ ] T017 RED verification and test freeze — AC-37, AC-38 — depends: T016
