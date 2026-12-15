@@ -102,3 +102,8 @@ Entry format:
 - Done: Added combined RED/GREEN verification with test-only RED scope, collection/failure/criterion checks, SHA-256 test freeze, green-suite scope, and removed/skipped-test rejection (AC-37, AC-38, AC-39).
 - Decisions: This is an approved one-off combined task; one freeze map and scope matcher serve both phases.
 - Commits: T017+T018: add RED and GREEN verification
+
+## T019 — 2026-12-15 — Accepted
+- Done: Added Gatekeep-owned evidence.json creation, required-field validation, atomic writes, and evidence content hash linkage in state.json (AC-40).
+- Decisions: Evidence and state writes use temporary files plus rename for atomicity.
+- Commits: T019: add evidence record
