@@ -122,3 +122,8 @@ Entry format:
 - Done: Added task branch validation, TODO-derived fallback naming, and GATEKEEP_HOME worktree layout (AC-46, AC-47, AC-48).
 - Decisions: Two invalid Coordinator names trigger the TODO-derived fallback branch.
 - Commits: T022: add task branches and worktrees
+
+## T023 — 2026-12-15 — Accepted
+- Done: Added commit timing, message, trailer, criterion, fallback, and user identity validation (AC-49, AC-50, AC-51).
+- Decisions: Two failed commit-message validations use the template `T023: complete task T023`.
+- Commits: T023: add commit rules

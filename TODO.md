@@ -37,7 +37,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T020 Review validation and finding routing — AC-43, AC-44, AC-45 — depends: T009, T019
 - [x] T021 Contract proposals — AC-14, AC-15, AC-16 — depends: T015
 - [x] T022 Task branches and worktrees — AC-46, AC-47, AC-48 — depends: T014
-- [ ] T023 Commit rules and messages — AC-49, AC-50, AC-51 — depends: T022
+- [x] T023 Commit rules and messages — AC-49, AC-50, AC-51 — depends: T022
 - [ ] T024 TODO tick and MEMORY append — AC-52, AC-53, AC-54 — depends: T023
 - [ ] T025 Fast-forward merge, no push — AC-55, AC-56 — depends: T023
 - [ ] T026 Accept and reject sequences with audit artifacts — AC-57, AC-58 — depends: T024, T025
