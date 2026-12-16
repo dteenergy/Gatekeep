@@ -192,3 +192,8 @@ Entry format:
 - Done: Added deterministic prompt token estimation and context overflow guards with reserved output budget subtraction (AC-17).
 - Decisions: Used a conservative 4-character/4-byte estimate for prompt capacity checks.
 - Commits: T036: add prompt size guard
+
+## T037 — 2026-12-16 — Accepted
+- Done: Added the bounded agent tool loop with malformed-call streak handling, turn/time failures, terminal-only deliverables, and JSONL tracing (AC-20, AC-21, AC-22, AC-23).
+- Decisions: Plain text never becomes a deliverable; terminal tool calls alone end the loop.
+- Commits: T037: add agent runner

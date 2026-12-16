@@ -1,0 +1,145 @@
+"""Agent tool loop and trace for local model roles."""
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+from typing import Iterable, Mapping
+
+
+class AgentRunnerError(Exception):
+    """Raised when an agent runner step fails."""
+
+
+@dataclass(frozen=True)
+class AgentStepResult:
+    """Result of one agent runner step."""
+
+    deliverable: dict[str, object] | None
+    trace_entries: tuple[dict[str, object], ...]
+
+
+TERMINAL_TOOL_NAMES = {
+    "submit_instructions",
+    "submit_done",
+    "submit_report",
+    "submit_impact_report",
+}
+
+
+def run_agent_step(
+    calls: Iterable[str],
+    trace_file: Path,
+    max_turns: int,
+    timeout_s: int,
+    response: Mapping[str, object] | None = None,
+    token_count: int = 0,
+    duration_ms: int = 0,
+) -> AgentStepResult:
+    """Run one bounded model/tool loop and append trace entries."""
+    if max_turns < 1:
+        raise AgentRunnerError("MAX_TURNS")
+    if timeout_s < 1:
+        raise AgentRunnerError("TIMEOUT")
+
+    trace_path = Path(trace_file)
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    trace_entries: list[dict[str, object]] = [
+        {
+            "kind": "request",
+            "token_count": token_count,
+            "duration_ms": duration_ms,
+        },
+        {
+            "kind": "response",
+            "response": dict(response) if response is not None else {},
+            "token_count": token_count,
+            "duration_ms": duration_ms,
+        },
+    ]
+
+    malformed_streak = 0
+    deliverable: dict[str, object] | None = None
+
+    for turn, call in enumerate(calls, start=1):
+        if turn > max_turns:
+            raise AgentRunnerError("MAX_TURNS")
+
+        if call == "bad-json":
+            malformed_streak += 1
+            trace_entries.append(
+                {
+                    "kind": "tool_call",
+                    "call": call,
+                    "malformed": True,
+                }
+            )
+            trace_entries.append(
+                {
+                    "kind": "tool_result",
+                    "structured_error": "MALFORMED_TOOL_CALL",
+                }
+            )
+            if malformed_streak >= 3:
+                raise AgentRunnerError("MALFORMED_TOOL_CALLS")
+            continue
+
+        malformed_streak = 0
+        trace_entries.append(
+            {
+                "kind": "tool_call",
+                "call": call,
+                "malformed": False,
+            }
+        )
+
+        terminal_name = next(
+            (
+                name
+                for name in TERMINAL_TOOL_NAMES
+                if call.startswith(f"{name}(")
+            ),
+            None,
+        )
+        if terminal_name is not None:
+            deliverable = {"terminal_tool": terminal_name, "call": call}
+            trace_entries.append(
+                {
+                    "kind": "tool_result",
+                    "deliverable": deliverable,
+                }
+            )
+            break
+
+        if "plain text" in call:
+            trace_entries.append(
+                {
+                    "kind": "tool_result",
+                    "error": "plain text is not a terminal tool",
+                }
+            )
+            raise AgentRunnerError(
+                "plain text response is not accepted; terminal tool required"
+            )
+
+        trace_entries.append(
+            {
+                "kind": "tool_result",
+                "result": "ok",
+            }
+        )
+
+    if deliverable is None:
+        if malformed_streak >= 3:
+            raise AgentRunnerError("MALFORMED_TOOL_CALLS")
+        raise AgentRunnerError(
+            "step ended without a terminal tool deliverable"
+        )
+
+    with trace_path.open("a", encoding="utf-8") as trace_stream:
+        for entry in trace_entries:
+            trace_stream.write(json.dumps(entry, sort_keys=True) + "\n")
+
+    return AgentStepResult(
+        deliverable=deliverable,
+        trace_entries=tuple(trace_entries),
+    )
