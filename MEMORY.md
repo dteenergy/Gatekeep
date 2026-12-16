@@ -197,3 +197,8 @@ Entry format:
 - Done: Added the bounded agent tool loop with malformed-call streak handling, turn/time failures, terminal-only deliverables, and JSONL tracing (AC-20, AC-21, AC-22, AC-23).
 - Decisions: Plain text never becomes a deliverable; terminal tool calls alone end the loop.
 - Commits: T037: add agent runner
+
+## T038 — 2026-12-16 — Accepted
+- Done: Added prompt assembly in four-part order, role/mode context bundles, placeholder/template safety, prompt SHA-256 hashes, and project prompt append behavior (AC-84, AC-85, AC-86, AC-87, AC-88).
+- Decisions: Project prompt appends after the role prompt and never replaces mode blocks.
+- Commits: T038: add prompt assembly
