@@ -67,3 +67,21 @@ def test_resume_does_not_duplicate_accept_substeps() -> None:
 
     assert resumed.accept_substeps.count("tick_todo") == 1
     assert resumed.accept_substeps.count("append_memory") == 1
+
+
+@pytest.mark.criterion("AC-74")
+def test_interrupted_accept_does_not_claim_completion() -> None:
+    interrupted = recovery.simulate_accept_run(
+        completed=("decision", "tick_todo"),
+        interrupted=True,
+    )
+
+    assert interrupted.final_state == "ACCEPTING"
+    assert interrupted.accept_substeps == ("decision", "tick_todo")
+
+
+@pytest.mark.criterion("AC-74")
+def test_interrupted_state_retains_killed_checkpoint() -> None:
+    interrupted = recovery.simulate_state_run("GREEN_VERIFY", interrupted=True)
+
+    assert interrupted.final_state == "GREEN_VERIFY"

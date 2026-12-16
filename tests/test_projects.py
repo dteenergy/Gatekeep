@@ -49,6 +49,23 @@ def test_task_commands_require_alias() -> None:
         projects.resolve_task_project(alias=None)
 
 
+@pytest.mark.criterion("AC-77")
+def test_task_project_resolves_registered_alias(tmp_path: Path) -> None:
+    registry_file = tmp_path / "registry.json"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    registered = projects.add_project(
+        registry_file, repo, "app", "abc123", None
+    )
+
+    resolved = projects.resolve_task_project(
+        alias="app",
+        registry_file=registry_file,
+    )
+
+    assert resolved == registered
+
+
 @pytest.mark.criterion("AC-76")
 def test_list_and_remove_projects(tmp_path: Path) -> None:
     registry_file = tmp_path / "registry.json"

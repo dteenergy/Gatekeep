@@ -66,6 +66,8 @@ def test_offline_smoke_uses_real_prompt_model_runner_stack(tmp_path: Path) -> No
         trace_file=trace_file,
         max_turns=10,
         timeout_s=30,
+        role="Implementer",
+        state="RED",
         response={"content": model_response.content},
         token_count=12,
         duration_ms=5,

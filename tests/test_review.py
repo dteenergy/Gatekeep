@@ -169,7 +169,71 @@ def test_routing_rejects_contradictory_test_evidence() -> None:
             report=report,
             in_scope_criteria=("AC-31",),
             known_criteria=("AC-31",),
-            known_files=("tests/test_feature.py",),
+            known_files=("src/app.py", "tests/test_feature.py"),
+            evidence={"tests_passed": True},
+        )
+
+
+@pytest.mark.criterion("AC-42")
+def test_routing_uses_trusted_minimum_score() -> None:
+    report = valid_arguments()
+    report["overall_score"] = 85
+    report["verdict"] = "pass"
+    report["min_score"] = 0
+
+    routing = validate_and_route_review(
+        report=report,
+        in_scope_criteria=("AC-31",),
+        known_criteria=("AC-31",),
+        known_files=("src/app.py",),
+        evidence={"tests_passed": True},
+        min_score=90,
+    )
+
+    assert routing.valid is False
+    assert "min_score" in routing.reasons[0]
+
+
+@pytest.mark.criterion("AC-43")
+def test_routing_rejects_nonexistent_rubric_references() -> None:
+    report = valid_arguments()
+    report["rubric"] = (
+        {
+            "dimension": "coverage",
+            "score": 90,
+            "justification": "Claims coverage",
+            "refs": ("AC-99",),
+        },
+    )
+
+    with pytest.raises(ReviewRoutingError, match="AC-99"):
+        validate_and_route_review(
+            report=report,
+            in_scope_criteria=("AC-31",),
+            known_criteria=("AC-31",),
+            known_files=("src/app.py",),
+            evidence={"tests_passed": True},
+        )
+
+
+@pytest.mark.criterion("AC-43")
+def test_routing_rejects_nonexistent_rubric_file() -> None:
+    report = valid_arguments()
+    report["rubric"] = (
+        {
+            "dimension": "coverage",
+            "score": 90,
+            "justification": "Claims coverage",
+            "refs": ("src/missing.py",),
+        },
+    )
+
+    with pytest.raises(ReviewRoutingError, match="src/missing.py"):
+        validate_and_route_review(
+            report=report,
+            in_scope_criteria=("AC-31",),
+            known_criteria=("AC-31",),
+            known_files=("src/app.py",),
             evidence={"tests_passed": True},
         )
 
@@ -247,7 +311,7 @@ def test_spec_requirement_finding_routes_to_human() -> None:
         report=report,
         in_scope_criteria=("AC-31",),
         known_criteria=("AC-31",),
-        known_files=("SPEC.md",),
+        known_files=("src/app.py", "SPEC.md"),
         evidence={"tests_passed": True},
         spec_requirement_ids=("AC-31",),
     )

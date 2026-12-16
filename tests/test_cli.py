@@ -1,6 +1,27 @@
 import pytest
+from pathlib import Path
+import subprocess
 
 from gatekeep.cli import GateSummaryError, gate_summary, reject_round, accept_round
+import gatekeep.cli as cli
+
+
+def initialize_repo(repo: Path) -> None:
+    """Create a committed git repository for CLI integration tests."""
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.name", "Test"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-qm", "init"],
+        check=True,
+    )
 
 
 @pytest.mark.criterion("AC-81")
@@ -67,3 +88,105 @@ def test_accept_reject_requires_gate_state(command: str, state: str) -> None:
             accept_round(alias="app", state=state)
         else:
             reject_round(alias="app", state=state, note="Rework needed")
+
+
+@pytest.mark.criterion("AC-81")
+def test_main_renders_help_without_traceback(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["--help"])
+
+    assert exit_info.value.code == 0
+    assert "project" in capsys.readouterr().out
+
+
+@pytest.mark.criterion("AC-76")
+@pytest.mark.criterion("AC-77")
+def test_cli_project_add_list_and_remove(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gatekeep_home = tmp_path / "state"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "README.md").write_text("test\n", encoding="utf-8")
+    initialize_repo(repo)
+
+    cli.main(
+        [
+            "--gatekeep-home",
+            str(gatekeep_home),
+            "project",
+            "add",
+            str(repo),
+            "--alias",
+            "app",
+        ]
+    )
+    cli.main(
+        ["--gatekeep-home", str(gatekeep_home), "project", "list"]
+    )
+    cli.main(
+        [
+            "--gatekeep-home",
+            str(gatekeep_home),
+            "project",
+            "remove",
+            "app",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert "app" in output
+    assert "removed" in output
+
+
+@pytest.mark.criterion("AC-77")
+def test_cli_run_selects_next_eligible_task(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gatekeep_home = tmp_path / "state"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "SPEC.md").write_text(
+        "## AC-1\n\nA requirement.\n",
+        encoding="utf-8",
+    )
+    (repo / "TODO.md").write_text(
+        "# Phase1\n\n- [ ] T001 First — AC-1 — depends: none\n",
+        encoding="utf-8",
+    )
+    (repo / ".gatekeep").mkdir()
+    (repo / ".gatekeep" / "config.yaml").write_text(
+        "target:\n"
+        "  contracts:\n"
+        "    prd: PRD.md\n"
+        "    spec: SPEC.md\n"
+        "    todo: TODO.md\n"
+        "    memory: MEMORY.md\n",
+        encoding="utf-8",
+    )
+    initialize_repo(repo)
+    cli.main(
+        [
+            "--gatekeep-home",
+            str(gatekeep_home),
+            "project",
+            "add",
+            str(repo),
+            "--alias",
+            "app",
+        ]
+    )
+    capsys.readouterr()
+
+    cli.main(
+        ["--gatekeep-home", str(gatekeep_home), "run", "app"]
+    )
+
+    assert "selected T001" in capsys.readouterr().out
+    state_files = list((gatekeep_home / "projects").glob("*/state.json"))
+    assert len(state_files) == 1
+    state = state_files[0].read_text(encoding="utf-8")
+    assert '"state": "SELECT"' in state
+    assert '"task_id": "T001"' in state

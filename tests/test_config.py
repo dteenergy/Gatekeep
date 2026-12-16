@@ -143,3 +143,42 @@ def test_implementer_cannot_write_contract_files(tmp_path: Path) -> None:
     message = str(error.value)
     assert "target.write_paths.implementer" in message
     assert "contract" in message.lower()
+
+
+@pytest.mark.criterion("AC-4")
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://api.openai.com/v1",
+        "http://example.com/v1",
+        "file:///tmp/model",
+    ],
+)
+def test_cloud_or_non_http_model_endpoint_is_rejected(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(f"endpoint: {endpoint}\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="local"):
+        load_config(user_config=config_path)
+
+
+@pytest.mark.criterion("AC-18")
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://[::1]:11434/v1",
+    ],
+)
+def test_loopback_model_endpoint_is_accepted(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(f"endpoint: {endpoint}\n", encoding="utf-8")
+
+    assert load_config(user_config=config_path).endpoint == endpoint

@@ -30,6 +30,7 @@ def validate_and_route_review(
     review_attempt: int = 1,
     review_max: int = 2,
     spec_requirement_ids: Iterable[str] = (),
+    min_score: int = 80,
 ) -> ReviewRouting:
     """Independently validate and route a review report."""
     known_criterion_set = set(known_criteria)
@@ -57,7 +58,7 @@ def validate_and_route_review(
             overall_refs=overall_refs,
             findings=findings,
             verdict=str(report["verdict"]),
-            min_score=int(report.get("min_score", 80)),
+            min_score=min_score,
         )
     except (
         KeyError,
@@ -82,18 +83,28 @@ def validate_and_route_review(
     cited_criteria: set[str] = set()
     cited_files: set[str] = set()
 
+    def validate_reference(reference: str) -> None:
+        """Validate one criterion, file, or finding reference."""
+        if reference.startswith("AC-"):
+            if reference not in known_criterion_set:
+                raise ReviewRoutingError(
+                    f"review cites nonexistent criterion {reference}"
+                )
+            cited_criteria.add(reference)
+        elif reference.startswith("F-"):
+            return
+        else:
+            file_name = reference.split(":", 1)[0]
+            if file_name not in known_file_set:
+                raise ReviewRoutingError(
+                    f"review cites nonexistent file {reference}"
+                )
+            cited_files.add(file_name)
+
     for score in rubric:
         if isinstance(score, Mapping):
-            cited_criteria.update(
-                str(ref)
-                for ref in score.get("refs", ())
-                if str(ref).startswith("AC-")
-            )
-            cited_files.update(
-                str(ref)
-                for ref in score.get("refs", ())
-                if not str(ref).startswith("AC-")
-            )
+            for ref in score.get("refs", ()):
+                validate_reference(str(ref))
 
     findings_models = tuple(findings)
     for finding in findings_models:
@@ -113,6 +124,12 @@ def validate_and_route_review(
             raise ReviewRoutingError(
                 f"review cites nonexistent file or line {location}"
             )
+        if ":" in location:
+            line_text = location.split(":", 1)[1]
+            if not line_text.isdigit() or int(line_text) < 1:
+                raise ReviewRoutingError(
+                    f"review cites nonexistent file or line {location}"
+                )
 
     for criterion in in_scope:
         if criterion not in cited_criteria:
@@ -121,9 +138,7 @@ def validate_and_route_review(
             )
 
     for ref in overall_refs:
-        ref_text = str(ref)
-        if ref_text.startswith("AC-"):
-            cited_criteria.add(ref_text)
+        validate_reference(str(ref))
 
     tests_passed = evidence.get("tests_passed")
     for finding in findings_models:

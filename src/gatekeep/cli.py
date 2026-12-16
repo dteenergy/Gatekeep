@@ -1,6 +1,30 @@
 """Gatekeep CLI gate summary and decision guards."""
 
+import argparse
 from dataclasses import dataclass
+import json
+from pathlib import Path
+import subprocess
+
+from gatekeep.config import ConfigError, load_config
+from gatekeep.contracts import (
+    ContractParseError,
+    parse_spec_criteria,
+    parse_todo_tasks,
+    select_next_task,
+)
+from gatekeep.paths import GatekeepPaths, resolve_gatekeep_paths
+from gatekeep.locks import LockError, check_active_run_limit
+from gatekeep.persistence import TaskStateStore
+from gatekeep.projects import (
+    ProjectRegistryError,
+    RegisteredProject,
+    add_project,
+    list_projects,
+    relink_project,
+    remove_project,
+    resolve_task_project,
+)
 
 
 class GateSummaryError(Exception):
@@ -82,6 +106,314 @@ def reject_round(
     return {"alias": alias, "decision": "reject", "note": note}
 
 
-def main() -> None:
+def _git(repo: Path, *arguments: str) -> str:
+    """Return one git command's stripped stdout."""
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        detail = error.stderr.strip() if isinstance(
+            error, subprocess.CalledProcessError
+        ) else str(error)
+        raise GateSummaryError(f"git command failed: {detail}") from error
+    return completed.stdout.strip()
+
+
+def _fingerprint(repo: Path) -> tuple[str, str | None]:
+    """Compute a repository fingerprint and optional origin URL."""
+    roots = _git(repo, "rev-list", "--max-parents=0", "HEAD").splitlines()
+    if not roots:
+        raise GateSummaryError("repository has no root commit")
+    root_commit = roots[0]
+    try:
+        origin = _git(repo, "remote", "get-url", "origin")
+    except GateSummaryError:
+        origin = None
+    return root_commit, origin
+
+
+def _parser() -> argparse.ArgumentParser:
+    """Build the public Gatekeep argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="gatekeep",
+        description="Spec-driven TDD loop for local models.",
+    )
+    parser.add_argument(
+        "--gatekeep-home",
+        type=Path,
+        help="Override the Gatekeep state directory.",
+    )
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    project = subcommands.add_parser("project", help="Manage target projects.")
+    project_commands = project.add_subparsers(
+        dest="project_command",
+        required=True,
+    )
+    project_add = project_commands.add_parser("add", help="Register a repository.")
+    project_add.add_argument("path", type=Path)
+    project_add.add_argument("--alias", required=True)
+    project_commands.add_parser("list", help="List registered repositories.")
+    project_remove = project_commands.add_parser(
+        "remove",
+        help="Remove a registered repository.",
+    )
+    project_remove.add_argument("alias")
+    project_relink = project_commands.add_parser(
+        "relink",
+        help="Relink a moved repository.",
+    )
+    project_relink.add_argument("alias")
+    project_relink.add_argument("path", type=Path)
+
+    config = subcommands.add_parser("config", help="Validate configuration.")
+    config_commands = config.add_subparsers(dest="config_command", required=True)
+    config_validate = config_commands.add_parser(
+        "validate",
+        help="Validate resolved configuration.",
+    )
+    config_validate.add_argument("--user", type=Path)
+    config_validate.add_argument("--project", type=Path)
+
+    run = subcommands.add_parser("run", help="Select the next eligible task.")
+    run.add_argument("alias")
+
+    status = subcommands.add_parser("status", help="Show project state.")
+    status.add_argument("alias", nargs="?")
+    status.add_argument("--all", action="store_true")
+
+    show = subcommands.add_parser("show", help="Show gate details.")
+    show.add_argument("alias")
+    show.add_argument("--full", action="store_true")
+
+    accept = subcommands.add_parser("accept", help="Accept a gated round.")
+    accept.add_argument("alias")
+    reject = subcommands.add_parser("reject", help="Reject a gated round.")
+    reject.add_argument("alias")
+    reject.add_argument("--note", required=False)
+
+    trace = subcommands.add_parser("trace", help="Display a task trace.")
+    trace.add_argument("alias")
+    trace.add_argument("--task")
+    trace.add_argument("--round", type=int)
+
+    return parser
+
+
+def _state_file(
+    paths: GatekeepPaths,
+    project: RegisteredProject,
+) -> Path:
+    """Resolve the current state file for a registered project."""
+    return paths.projects_dir / project.project_id / "state.json"
+
+
+def _read_state(state_file: Path) -> dict[str, object]:
+    """Read a task state mapping or raise a clear CLI error."""
+    if not state_file.is_file():
+        raise GateSummaryError("no active task state")
+    with state_file.open("r", encoding="utf-8") as state_stream:
+        state = json.load(state_stream)
+    if not isinstance(state, dict):
+        raise GateSummaryError("task state must be a JSON object")
+    return state
+
+
+def _project_config_paths(project_path: Path) -> tuple[Path | None, Path | None]:
+    """Return the optional user and project configuration paths."""
+    user = Path(__file__).resolve().parents[2] / "config.yaml"
+    project = project_path / ".gatekeep" / "config.yaml"
+    return (
+        user if user.is_file() else None,
+        project if project.is_file() else None,
+    )
+
+
+def _run_command(
+    arguments: argparse.Namespace,
+    paths: GatekeepPaths,
+) -> None:
+    """Run a registered project's next task-selection stage."""
+    project = resolve_task_project(
+        arguments.alias,
+        paths.registry_file,
+    )
+    repo = Path(project.path)
+    user_config, project_config = _project_config_paths(repo)
+    config = load_config(user_config, project_config)
+    spec = parse_spec_criteria(
+        repo / config.target.contracts.spec,
+        config.conventions.criterion_id,
+    )
+    tasks = parse_todo_tasks(
+        repo / config.target.contracts.todo,
+        spec,
+        config.conventions.task_id,
+        config.conventions.phase_id,
+        config.conventions.criterion_id,
+    )
+    selection = select_next_task(tasks)
+    if selection.task is None:
+        raise GateSummaryError(selection.reason)
+
+    active_runs: list[str] = []
+    for registered in list_projects(paths.registry_file):
+        registered_state = _state_file(paths, registered)
+        if not registered_state.is_file():
+            continue
+        state_value = _read_state(registered_state).get("state")
+        if state_value not in {"ACCEPTED", "SUPERSEDED", "ABANDONED"}:
+            active_runs.append(registered.alias)
+    check_active_run_limit(tuple(active_runs), config.max_active_runs)
+
+    state_file = _state_file(paths, project)
+    if state_file.is_file():
+        state = _read_state(state_file)
+        if state.get("state") not in {"ACCEPTED", "SUPERSEDED", "ABANDONED"}:
+            raise GateSummaryError(
+                f"project already has active state {state.get('state')}"
+            )
+
+    task = selection.task
+    TaskStateStore(state_file).write(
+        {
+            "state": "SELECT",
+            "project_id": project.project_id,
+            "alias": project.alias,
+            "task_id": task.task_id,
+            "phase": task.phase,
+            "criteria": list(task.criterion_ids),
+            "round": 1,
+            "awaiting": "branch creation",
+        }
+    )
+    print(
+        f"{project.alias}: selected {task.task_id} {task.title}; "
+        "awaiting branch creation"
+    )
+
+
+def _dispatch(
+    arguments: argparse.Namespace,
+    paths: GatekeepPaths,
+) -> None:
+    """Dispatch one parsed CLI command."""
+    if arguments.command == "project":
+        registry = paths.registry_file
+        if arguments.project_command == "add":
+            root_commit, origin = _fingerprint(arguments.path)
+            registered = add_project(
+                registry,
+                arguments.path,
+                arguments.alias,
+                root_commit,
+                origin,
+            )
+            print(f"added {registered.alias}: {registered.project_id}")
+        elif arguments.project_command == "list":
+            for project in list_projects(registry):
+                print(f"{project.alias}\t{project.project_id}\t{project.path}")
+        elif arguments.project_command == "remove":
+            removed = remove_project(registry, arguments.alias)
+            print(f"removed {removed.alias}")
+        elif arguments.project_command == "relink":
+            root_commit, origin = _fingerprint(arguments.path)
+            fingerprint = (
+                f"{root_commit}|{origin}" if origin else root_commit
+            )
+            registered = relink_project(
+                registry,
+                arguments.alias,
+                arguments.path,
+                fingerprint,
+            )
+            print(f"relinked {registered.alias}: {registered.path}")
+        return
+
+    if arguments.command == "config":
+        load_config(arguments.user, arguments.project)
+        print("configuration valid")
+        return
+
+    if arguments.command == "run":
+        _run_command(arguments, paths)
+        return
+
+    registry = paths.registry_file
+    if arguments.command == "status":
+        if arguments.all:
+            projects = list_projects(registry)
+        else:
+            if not arguments.alias:
+                raise GateSummaryError("status requires an alias or --all")
+            projects = [resolve_task_project(arguments.alias, registry)]
+        for project in projects:
+            state_file = _state_file(paths, project)
+            state = _read_state(state_file) if state_file.is_file() else {}
+            print(
+                f"{project.alias}: {state.get('state', 'NO_ACTIVE_TASK')}; "
+                f"task={state.get('task_id', '-')}; "
+                f"awaiting={state.get('awaiting', '-')}"
+            )
+        return
+
+    project = resolve_task_project(arguments.alias, registry)
+    state_file = _state_file(paths, project)
+    state = _read_state(state_file)
+    if arguments.command == "show":
+        visible = state if arguments.full else state.get("summary", state)
+        print(json.dumps(visible, indent=2))
+    elif arguments.command == "trace":
+        if arguments.task and arguments.task != state.get("task_id"):
+            raise GateSummaryError(
+                f"task {arguments.task} is not active for {project.alias}"
+            )
+        if arguments.round and arguments.round != state.get("round"):
+            raise GateSummaryError(
+                f"round {arguments.round} is not active for {project.alias}"
+            )
+        trace_file = state_file.parent / "trace.jsonl"
+        if not trace_file.is_file():
+            raise GateSummaryError("no trace for this task")
+        print(trace_file.read_text(encoding="utf-8"), end="")
+    elif arguments.command == "accept":
+        decision = accept_round(project.alias, str(state.get("state")))
+        TaskStateStore(state_file).write(
+            {"state": "ACCEPTING", "decision": decision}
+        )
+        print(f"accept recorded for {project.alias}")
+    elif arguments.command == "reject":
+        decision = reject_round(
+            project.alias,
+            str(state.get("state")),
+            arguments.note,
+        )
+        TaskStateStore(state_file).write(
+            {"state": "REJECTING", "decision": decision}
+        )
+        print(f"rejection recorded for {project.alias}")
+
+
+def main(argv: list[str] | None = None) -> None:
     """Run the Gatekeep command-line interface."""
-    raise NotImplementedError
+    parser = _parser()
+    arguments = parser.parse_args(argv)
+    install_dir = Path(__file__).resolve().parents[2]
+    paths = resolve_gatekeep_paths(install_dir, arguments.gatekeep_home)
+    try:
+        _dispatch(arguments, paths)
+    except (
+        ConfigError,
+        ContractParseError,
+        GateSummaryError,
+        LockError,
+        ProjectRegistryError,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+    ) as error:
+        parser.exit(2, f"gatekeep: error: {error}\n")

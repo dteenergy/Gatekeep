@@ -1,6 +1,7 @@
 """Project registry for target repositories."""
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 
 
@@ -102,13 +103,30 @@ def add_project(
     return project
 
 
-def resolve_task_project(alias: str | None) -> RegisteredProject:
+def resolve_task_project(
+    alias: str | None,
+    registry_file: Path | None = None,
+) -> RegisteredProject:
     """Require and resolve an explicit project alias."""
     if not alias or not alias.strip():
         raise ProjectRegistryError("project alias is required")
-    raise ProjectRegistryError(
-        f"project alias not found: {alias}"
-    )
+    if registry_file is None:
+        gatekeep_home = os.environ.get("GATEKEEP_HOME")
+        if gatekeep_home:
+            registry_path = Path(gatekeep_home).expanduser() / "registry.json"
+        else:
+            registry_path = (
+                Path(__file__).resolve().parents[2]
+                / "state"
+                / "registry.json"
+            )
+    else:
+        registry_path = Path(registry_file)
+
+    for project in list_projects(registry_path):
+        if project.alias == alias:
+            return project
+    raise ProjectRegistryError(f"project alias not found: {alias}")
 
 
 def list_projects(registry_file: Path) -> list[RegisteredProject]:

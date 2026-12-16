@@ -2,9 +2,11 @@
 
 from copy import deepcopy
 from fnmatch import fnmatch
+import ipaddress
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 import yaml
@@ -200,6 +202,27 @@ class GatekeepConfig(BaseModel):
     loops: LoopConfig = Field(default_factory=LoopConfig)
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     memory_context: MemoryContextConfig = Field(default_factory=MemoryContextConfig)
+
+    @field_validator("endpoint")
+    @classmethod
+    def require_local_endpoint(cls, endpoint: str) -> str:
+        """Reject non-loopback inference endpoints."""
+        parsed = urlsplit(endpoint)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("endpoint must be a local HTTP endpoint")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("endpoint must be a local endpoint without credentials")
+
+        hostname = parsed.hostname.rstrip(".").lower()
+        if hostname == "localhost":
+            return endpoint
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError as error:
+            raise ValueError("endpoint must resolve to a local loopback host") from error
+        if not address.is_loopback:
+            raise ValueError("endpoint must resolve to a local loopback host")
+        return endpoint
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
