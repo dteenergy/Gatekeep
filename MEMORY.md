@@ -187,3 +187,8 @@ Entry format:
 - Done: Added an OpenAI-compatible local chat-completions client with payload construction, num_ctx options, and 3-attempt timeout retry with backoff (AC-18).
 - Decisions: Transport failures retry twice, then fail with a permanent model-client error.
 - Commits: T035: add model client
+
+## T036 — 2026-12-16 — Accepted
+- Done: Added deterministic prompt token estimation and context overflow guards with reserved output budget subtraction (AC-17).
+- Decisions: Used a conservative 4-character/4-byte estimate for prompt capacity checks.
+- Commits: T036: add prompt size guard
