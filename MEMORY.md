@@ -157,3 +157,8 @@ Entry format:
 - Done: Added live/stale repository lock handling, first/second SIGINT behavior, lock release, and active-run limit validation (AC-68, AC-69, AC-79).
 - Decisions: Stale same-host locks are reclaimed as INTERRUPTED; active-run limit lists all active runs.
 - Commits: T029: add repo lock and interruption handling
+
+## T030 — 2026-12-16 — Accepted
+- Done: Added ordered resume fingerprint/branch/working-tree/contract checks and interrupted-step rerun with partial-output discard (AC-70, AC-71).
+- Decisions: Contract changes enter REBASELINE; dirty worktrees require keep/discard choice.
+- Commits: T030: add resume checks
