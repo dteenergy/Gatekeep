@@ -2,23 +2,25 @@
 
 **Spec-driven, test-driven coding with three local models and a human at the gate.**
 
-Gatekeep runs a Coordinator, an Implementer and a Reviewer, all on local models, in a loop that follows your project's contracts (PRD, SPEC, TODO) and can't skip the RED → GREEN discipline. Every claim a model makes is checked by Gatekeep itself. Every round ends with your decision, and every decision ends in a git commit.
+Gatekeep is a per-user Python CLI for enforcing a spec-driven RED → GREEN → review workflow across target repositories. Its intended production architecture uses three local-model roles—a Coordinator, Implementer, and Reviewer—while deterministic Gatekeep code owns verification, permissions, state, evidence, git policy, and the human gate.
 
-> **Status: pre-alpha, in design.** The [PRD](docs/PRD.md) is drafted. SPEC and TODO come next. Nothing below works yet. It describes the intended behaviour.
+> **Status: pre-alpha.** The contract parsers, policy/invariant helpers, persistence primitives, local model client, agent runner, project registry, and core project/config CLI are implemented and tested. The complete autonomous model orchestration and all documented recovery/gate commands are not yet connected end to end.
 
----
+## Source of truth
 
-## Why
+The repository contracts define the product and development process:
 
-Local coding models can write useful code, but they don't reliably follow a process. They report test results they never produced, write outside their scope, and drift from the spec. Gatekeep doesn't trust the models to follow SDD/TDD. It enforces it:
+| File | Contract |
+|---|---|
+| [PRD.md](PRD.md) | Product goals, users, functional requirements (`FR-n`), invariants, and non-goals |
+| [SPEC.md](SPEC.md) | Testable implementation requirements (`AC-n`) and concrete schemas/CLI behaviour |
+| [TODO.md](TODO.md) | Ordered implementation tasks, dependencies, and completion state |
+| [MEMORY.md](MEMORY.md) | Append-only record of accepted project-development decisions |
+| [INSTRUCTIONS.md](INSTRUCTIONS.md) | SDD/TDD, engineering, and repository workflow standards |
 
-- **The spec is the only source of requirements.** Models can propose PRD/SPEC changes but never make them.
-- **Tests come first.** Gatekeep verifies that new tests fail for the right reasons, then freezes them before any code is written.
-- **Evidence over claims.** Test results come only from Gatekeep's own runs.
-- **You decide.** Nothing is merged without your approval.
-- **Everything is traceable.** Prompts, tool calls, test evidence, reviews and decisions are all recorded, and the audit trail lives in git.
+For target repositories, Gatekeep reads configurable paths for `PRD.md`, `SPEC.md`, `TODO.md`, and `MEMORY.md`. The built-in defaults are under `docs/`; the included [`config.example.yaml`](config.example.yaml) demonstrates Gatekeep's own root-level contract layout.
 
-## How it works
+## Enforced model
 
 ```mermaid
 flowchart TD
@@ -43,77 +45,130 @@ flowchart TD
 | **Gatekeep** | Code | Runs tests, freezes tests, checks every model action, executes git, persists state |
 | **You** | Human | Write the contracts, choose the models, accept or reject every round |
 
-## Rules Gatekeep enforces
+## Invariants
 
-These are built into the code. No configuration can turn them off.
+These rules come from the PRD/SPEC and cannot be disabled by configuration:
 
 1. RED is verified and tests are frozen before any implementation code is written.
 2. Test evidence comes only from Gatekeep's own runs.
 3. Models never edit PRD or SPEC.
-4. The only TODO change is ticking a single checkbox after acceptance. MEMORY.md is append-only.
+4. The only TODO mutation is ticking one task after acceptance. MEMORY.md is append-only and written only on acceptance.
 5. Nothing is committed before your decision, and every decision ends in a commit.
 6. Merges are fast-forward only. Conflicts stop the run.
 7. History is never deleted, and every override needs a note.
 8. Every review score comes with a justification.
+9. Models receive permission-checked tools, never shell access, and inference endpoints must be local loopback endpoints.
 
-## Features (planned for v1)
+## Current implementation
 
-- **One branch per task**, with each round's audit trail committed under `.gatekeep/<task>/round-N/`
-- **Stop and resume anywhere.** After Ctrl+C, a crash or a block, the task resumes from the last checkpoint, or from a point you choose.
-- **Contract revisions.** If you edit PRD or SPEC on a blocked task, Gatekeep re-baselines and continues on the same branch.
-- **Multiple projects**, each with a stable ID and its own saved state, so you can switch between them across days.
-- **Self-contained.** Download it anywhere and run it under your own account, on a laptop or a shared server. No root and no admin.
-- **Configurable.** Choose the model for each role, context sizes, endpoint, test command, write paths, loop limits, rubric and minimum score.
+Implemented and covered by tests:
+
+- Layered, Pydantic-validated configuration with invariant checks.
+- SPEC criterion and TODO task parsing, dependency-aware task selection, and instruction-packet validation.
+- Deterministic state transitions, bounded loops, no-progress detection, evidence hashing, and recovery helpers.
+- Role/state tool permissions, protected path checks, RED/GREEN verification, and immutable frozen-test hashes.
+- Review schema/verdict validation, independent reference checks, and trusted configured `min_score`.
+- OpenAI-compatible local model requests, retry handling, prompt context guards, bounded tool loops, and JSONL traces.
+- Project registration, unique aliases, fingerprint-based relinking, per-project state, and active-run limits.
+- CLI commands for project management, configuration validation, task selection, status, gate decisions, and trace display.
+
+Not yet connected end to end:
+
+- Automatic branch creation and model orchestration after task selection.
+- Gatekeep-owned pytest execution from the CLI.
+- Full accept/reject git and audit sequences.
+- Resume, rewind, restart, abandon, and proposal CLI workflows.
+- Persistent prompt files and a complete real-model smoke run through the CLI.
+
+The individual domain modules for several of these features exist; `TODO.md` records their task-level implementation status, while this section describes the currently usable CLI.
 
 ## Requirements
 
-- Linux or macOS (Windows via WSL2 on a best-effort basis, with repos on the Linux filesystem)
-- Python 3.11+ and git
-- An OpenAI-compatible local inference endpoint (e.g. Ollama) serving models that support tool calling
-- A Python target project with pytest and the contracts `PRD.md`, `SPEC.md`, `TODO.md` and `MEMORY.md`
+- Linux or macOS; Windows via WSL2 is best-effort.
+- Python 3.11+ and Git 2.30+.
+- [`uv`](https://docs.astral.sh/uv/) for the development environment and tests.
+- A target Python repository using pytest and providing PRD, SPEC, TODO, and MEMORY contract files.
+- For future model execution: an OpenAI-compatible **loopback/local** endpoint with tool-calling support.
 
-## Intended usage
+## Installation and development
 
 ```bash
-git clone https://github.com/<your-account>/gatekeep.git ~/tools/gatekeep
+git clone https://github.com/dteenergy/Gatekeep.git ~/tools/gatekeep
 cd ~/tools/gatekeep
+uv sync
+./gatekeep --help
+uv run pytest
+```
 
+Gatekeep stores state under `<install_dir>/state` by default. Set `GATEKEEP_HOME` or pass `--gatekeep-home <path>` to relocate it.
+
+## Current CLI
+
+```bash
 ./gatekeep project add ~/projects/my_app --alias app   # register a target project
-./gatekeep run app                                     # start the next TODO task
-./gatekeep status --all                                # where every project stopped
-./gatekeep accept app                                  # at the gate
-./gatekeep reject app --note "AC-32 empty input untested"
-./gatekeep resume app                                  # after Ctrl+C, a crash or a block
+./gatekeep project list
+./gatekeep project relink app ~/projects/my_app
+./gatekeep project remove app
+
+./gatekeep config validate --user config.yaml
+./gatekeep run app                    # select the next eligible TODO task
+./gatekeep status app
+./gatekeep status --all
+./gatekeep show app
+./gatekeep trace app [--task T001] [--round 1]
+
+./gatekeep accept app                 # permitted only from GATE
+./gatekeep reject app --note "..."    # permitted only from GATE; note required
 ```
 
 Example `config.yaml`:
 
 ```yaml
 endpoint: http://localhost:11434/v1
+request_timeout_s: 600
 max_active_runs: 1
+
 roles:
-  coordinator: { model: "your-coordinator-model", num_ctx: 65536 }
-  implementer: { model: "your-implementer-model", num_ctx: 32768 }
-  reviewer:    { model: "your-reviewer-model",    num_ctx: 32768 }
+  coordinator:
+    model: "your-coordinator-model"
+    num_ctx: 65536
+  implementer:
+    model: "your-implementer-model"
+    num_ctx: 32768
+  reviewer:
+    model: "your-reviewer-model"
+    num_ctx: 32768
+
+target:
+  contracts:
+    prd: PRD.md
+    spec: SPEC.md
+    todo: TODO.md
+    memory: MEMORY.md
+  test_command: "uv run pytest"
+  write_paths:
+    implementer: ["src/**", "tests/**"]
+  test_paths: ["tests/**"]
+
 review:
   min_score: 80
 ```
 
+See [`config.example.yaml`](config.example.yaml) for the complete schema. User defaults are read from the install directory's `config.yaml`; a registered target may provide `.gatekeep/config.yaml` overrides.
+
 ## Non-goals
 
-No cloud model APIs, no automatic hardware-based model selection, no server administration or shared daemon, Python projects only in v1, and no GUI.
+- Cloud model APIs.
+- Automatic model selection based on hardware.
+- Server administration, shared daemons, or cross-user scheduling.
+- Languages other than Python in v1.
+- A GUI or web interface.
+- Models directly editing PRD or SPEC.
+- Automatic pushes or pull-request creation.
 
 ## Development
 
-Gatekeep is built with the same process it enforces: SDD/TDD against its own [PRD](docs/PRD.md), SPEC and TODO. The engine is tested against scripted fake models before any real model is used.
-
-Planned build order:
-1. Schemas, config and the invariant checks
-2. The engine (state machine), tested with fake models
-3. Tools, git and verifiers
-4. Persistence, recovery and locks
-5. The real model runner
-6. Project registry
+Gatekeep is developed through the contracts it enforces: requirements trace from PRD `FR-n` to SPEC `AC-n`, tests identify their criteria with `pytest.mark.criterion`, and implementation follows RED → GREEN → refactor. Target repositories are not invoked through real models during Gatekeep's own unit suite; model behaviour and git operations use scripted fakes and throwaway repositories.
 
 ## License
 
