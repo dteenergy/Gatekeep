@@ -167,3 +167,8 @@ Entry format:
 - Done: Added override note requirements, resume/rewind/restart/abandon guards, and no-history-deletion enforcement (AC-72, AC-73).
 - Decisions: Rewind marks later rounds abandoned; restart archives the branch before recreation.
 - Commits: T031: add override commands
+
+## T032 — 2026-12-16 — Accepted
+- Done: Added rebaseline triggering, human-authored contract commit metadata, and criterion/TODO contract diffs with text hashes (AC-59, AC-60, AC-61).
+- Decisions: Contract changes enter REBASELINE; unchanged contracts require an override note.
+- Commits: T032: add rebaseline and contract diff
