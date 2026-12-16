@@ -1,6 +1,8 @@
 """Resume and recovery override commands."""
 
 from dataclasses import dataclass
+from pathlib import Path
+import subprocess
 
 
 class OverrideError(Exception):
@@ -66,6 +68,40 @@ def journaled_abandoned_rounds(later_rounds: tuple[int, ...]) -> tuple[int, ...]
     return tuple(later_rounds)
 
 
-def history_is_preserved() -> bool:
-    """Report that overrides never delete commits or tags."""
-    return True
+def archive_restart_branch(
+    repo: Path,
+    branch: str,
+    archive_tag: str,
+) -> str:
+    """Create an archive tag for a task branch without deleting history."""
+    repository = Path(repo)
+
+    existing_tag = subprocess.run(
+        ["git", "-C", str(repository), "rev-parse", "--verify", f"refs/tags/{archive_tag}"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if existing_tag.returncode == 0:
+        raise OverrideError(f"archive tag already exists: {archive_tag}")
+
+    branch_ref = subprocess.run(
+        ["git", "-C", str(repository), "rev-parse", "--verify", f"refs/heads/{branch}"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if branch_ref.returncode != 0:
+        raise OverrideError(f"restart branch does not exist: {branch}")
+
+    completed = subprocess.run(
+        ["git", "-C", str(repository), "tag", archive_tag, branch],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise OverrideError(
+            f"cannot archive restart branch: {completed.stderr.strip()}"
+        )
+    return archive_tag

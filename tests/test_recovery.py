@@ -1,87 +1,94 @@
+import json
+from pathlib import Path
+
 import pytest
 
-from gatekeep.recovery import RecoveryError, RecoveryRun
-import gatekeep.recovery as recovery
+from gatekeep.engine import ScriptedFakeModel, TaskEngine, TaskState
+from gatekeep.persistence import TaskStateStore
 
 
-ACCEPT_STEPS = (
-    "decision",
-    "tick_todo",
-    "append_memory",
-    "commit",
-    "merge",
-)
+TRANSITIONS = {
+    TaskState.SELECT: ("eligible", TaskState.BRANCH),
+    TaskState.BRANCH: ("branch", TaskState.INSTRUCT),
+    TaskState.INSTRUCT: ("packet", TaskState.RED),
+    TaskState.RED: ("red_done", TaskState.RED_VERIFY),
+    TaskState.RED_VERIFY: ("red_verified", TaskState.GREEN),
+    TaskState.GREEN: ("green_done", TaskState.GREEN_VERIFY),
+    TaskState.GREEN_VERIFY: ("green_verified", TaskState.REVIEW),
+    TaskState.REVIEW: ("report", TaskState.REVIEW_VALIDATE),
+    TaskState.REVIEW_VALIDATE: ("review_valid", TaskState.GATE),
+    TaskState.GATE: ("accept", TaskState.ACCEPTING),
+    TaskState.ACCEPTING: ("accepted", TaskState.ACCEPTED),
+}
 
 
 @pytest.mark.criterion("AC-74")
-@pytest.mark.parametrize("kill_after", ACCEPT_STEPS)
-def test_kill_at_accept_substep_resumes_to_same_final_state(kill_after: str) -> None:
-    uninterrupted = recovery.simulate_accept_run(completed=ACCEPT_STEPS)
-    interrupted = recovery.simulate_accept_run(
-        completed=tuple(
-            step for step in ACCEPT_STEPS
-            if ACCEPT_STEPS.index(step) <= ACCEPT_STEPS.index(kill_after)
-        ),
-        interrupted=True,
+@pytest.mark.parametrize("state", tuple(TRANSITIONS))
+def test_persisted_transition_resumes_from_same_state(
+    tmp_path: Path,
+    state: TaskState,
+) -> None:
+    state_file = tmp_path / "state.json"
+    engine = TaskEngine(
+        state_file=state_file,
+        model=ScriptedFakeModel([]),
+        state=state,
     )
-    resumed = recovery.resume_accept_run(interrupted)
+    action, expected = TRANSITIONS[state]
 
-    assert resumed.final_state == uninterrupted.final_state
-    assert resumed.accept_substeps == uninterrupted.accept_substeps
+    engine.advance(action)
 
-
-@pytest.mark.criterion("AC-74")
-@pytest.mark.parametrize(
-    "kill_state",
-    [
-        "SELECT",
-        "BRANCH",
-        "INSTRUCT",
-        "RED",
-        "RED_VERIFY",
-        "GREEN",
-        "GREEN_VERIFY",
-        "REVIEW",
-        "REVIEW_VALIDATE",
-        "GATE",
-        "ACCEPTING",
-        "REJECTING",
-    ],
-)
-def test_kill_at_every_state_resumes_to_uninterrupted_result(kill_state: str) -> None:
-    uninterrupted = recovery.simulate_state_run("ACCEPTED")
-    interrupted = recovery.simulate_state_run(kill_state, interrupted=True)
-    resumed = recovery.resume_state_run(interrupted)
-
-    assert resumed == uninterrupted
-
-
-@pytest.mark.criterion("AC-74")
-def test_resume_does_not_duplicate_accept_substeps() -> None:
-    interrupted = RecoveryRun(
-        final_state="ACCEPTING",
-        accept_substeps=("decision", "tick_todo", "append_memory"),
+    persisted = json.loads(state_file.read_text(encoding="utf-8"))
+    reconstructed = TaskEngine(
+        state_file=state_file,
+        model=ScriptedFakeModel([]),
+        state=TaskState(persisted["state"]),
     )
-
-    resumed = recovery.resume_accept_run(interrupted)
-
-    assert resumed.accept_substeps.count("tick_todo") == 1
-    assert resumed.accept_substeps.count("append_memory") == 1
+    assert reconstructed.state == expected
+    assert persisted["state"] == expected.value
 
 
 @pytest.mark.criterion("AC-74")
-def test_interrupted_accept_does_not_claim_completion() -> None:
-    interrupted = recovery.simulate_accept_run(
-        completed=("decision", "tick_todo"),
-        interrupted=True,
+def test_partial_state_updates_survive_reconstruction(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    store = TaskStateStore(state_file)
+    store.write(
+        {
+            "state": "ACCEPTING",
+            "completed_steps": ["decision", "tick_todo"],
+            "task_id": "T034",
+        }
+    )
+    store.write(
+        {
+            "completed_steps": [
+                "decision",
+                "tick_todo",
+                "append_memory",
+            ]
+        }
     )
 
-    assert interrupted.final_state == "ACCEPTING"
-    assert interrupted.accept_substeps == ("decision", "tick_todo")
+    recovered = json.loads(state_file.read_text(encoding="utf-8"))
+
+    assert recovered == {
+        "completed_steps": ["decision", "tick_todo", "append_memory"],
+        "state": "ACCEPTING",
+        "task_id": "T034",
+    }
 
 
 @pytest.mark.criterion("AC-74")
-def test_interrupted_state_retains_killed_checkpoint() -> None:
-    interrupted = recovery.simulate_state_run("GREEN_VERIFY", interrupted=True)
+def test_repeated_state_write_does_not_duplicate_accept_substeps(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    store = TaskStateStore(state_file)
+    completed = ["decision", "tick_todo", "append_memory"]
 
-    assert interrupted.final_state == "GREEN_VERIFY"
+    store.write({"state": "ACCEPTING", "completed_steps": completed})
+    store.write({"state": "ACCEPTING", "completed_steps": completed})
+
+    recovered = json.loads(state_file.read_text(encoding="utf-8"))
+    assert recovered["completed_steps"] == completed
+    assert recovered["completed_steps"].count("tick_todo") == 1

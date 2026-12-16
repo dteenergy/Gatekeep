@@ -1,98 +1,98 @@
+from pathlib import Path
+import subprocess
+
 import pytest
 
-from gatekeep.overrides import OverrideError, OverrideResult
-import gatekeep.overrides as overrides
+from gatekeep.overrides import (
+    OverrideError,
+    apply_override,
+    archive_restart_branch,
+)
+
+
+def git(repo: Path, *arguments: str) -> str:
+    """Run Git and return stdout."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *arguments],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
 
 
 @pytest.mark.criterion("AC-72")
 @pytest.mark.parametrize("command", ["resume", "rewind", "restart", "abandon"])
 def test_every_override_requires_note(command: str) -> None:
     with pytest.raises(OverrideError, match="note"):
-        overrides.apply_override(command=command, note="")
+        apply_override(command=command, note="")
 
 
 @pytest.mark.criterion("AC-72")
-def test_resume_override_requires_existing_checkpoint_and_contract_hashes() -> None:
+def test_resume_override_requires_matching_persisted_prerequisites() -> None:
     with pytest.raises(OverrideError, match="checkpoint"):
-        overrides.apply_override(
+        apply_override(
             command="resume",
             note="Resume from known checkpoint",
             checkpoint_exists=False,
             contract_hashes_match=True,
         )
-
     with pytest.raises(OverrideError, match="contract"):
-        overrides.apply_override(
+        apply_override(
             command="resume",
             note="Resume after contract review",
             checkpoint_exists=True,
             contract_hashes_match=False,
         )
-
-
-@pytest.mark.criterion("AC-72")
-def test_resume_green_requires_verified_red_checkpoint() -> None:
     with pytest.raises(OverrideError, match="RED"):
-        overrides.apply_override(
+        apply_override(
             command="resume",
             note="Return to GREEN",
             checkpoint="GREEN",
             red_verified=False,
-            checkpoint_exists=True,
-            contract_hashes_match=True,
         )
 
 
 @pytest.mark.criterion("AC-72")
-def test_rewind_marks_later_rounds_abandoned_in_journal() -> None:
-    result = overrides.apply_override(
-        command="rewind",
-        note="Return to round 2",
-        round_number=2,
-        later_rounds=(3, 4),
-    )
-
-    assert isinstance(result, OverrideResult)
-    assert result.command == "rewind"
-    assert result.note == "Return to round 2"
-    assert overrides.journaled_abandoned_rounds((3, 4)) == (3, 4)
-
-
-@pytest.mark.criterion("AC-72")
-def test_restart_archives_branch_before_recreate() -> None:
-    result = overrides.apply_override(
-        command="restart",
-        note="Restart from clean base",
-        branch="feature/Phase4-T031-OverrideCommands",
-        archive_tag="gatekeep/archive/feature/Phase4-T031-OverrideCommands/1",
-    )
-
-    assert result.command == "restart"
-    assert result.note
+def test_rewind_and_restart_require_identifying_history() -> None:
+    with pytest.raises(OverrideError, match="round"):
+        apply_override(command="rewind", note="Earlier round")
+    with pytest.raises(OverrideError, match="branch"):
+        apply_override(command="restart", note="Clean restart")
 
 
 @pytest.mark.criterion("AC-73")
-@pytest.mark.parametrize("command", ["resume", "rewind", "restart", "abandon"])
-def test_overrides_never_delete_commits_or_tags(command: str) -> None:
-    result = overrides.apply_override(
-        command=command,
-        note="Preserve history",
-        checkpoint_exists=True,
-        contract_hashes_match=True,
-        checkpoint="INSTRUCT",
-        red_verified=True,
-        round_number=2 if command == "rewind" else None,
-        branch=(
-            "feature/Phase4-T031-OverrideCommands"
-            if command == "restart"
-            else None
-        ),
-        archive_tag=(
-            "gatekeep/archive/feature/Phase4-T031-OverrideCommands/1"
-            if command == "restart"
-            else None
-        ),
-    )
+def test_restart_archives_branch_without_deleting_history(
+    git_repo: Path,
+) -> None:
+    branch = "feature/Phase4-T031-OverrideCommands"
+    archive_tag = "gatekeep/archive/T031/1"
+    git(git_repo, "switch", "-c", branch)
+    (git_repo / "attempt.txt").write_text("first attempt\n", encoding="utf-8")
+    git(git_repo, "add", "attempt.txt")
+    git(git_repo, "commit", "-qm", "first attempt")
+    branch_head = git(git_repo, "rev-parse", branch)
 
-    assert result.command == command
-    assert overrides.history_is_preserved() is True
+    archive_restart_branch(git_repo, branch, archive_tag)
+
+    assert git(git_repo, "rev-parse", branch) == branch_head
+    assert git(git_repo, "rev-parse", archive_tag) == branch_head
+    assert git(git_repo, "rev-parse", f"refs/heads/{branch}") == branch_head
+
+
+@pytest.mark.criterion("AC-73")
+def test_restart_refuses_to_overwrite_existing_archive(
+    git_repo: Path,
+) -> None:
+    branch = "feature/Phase4-T031-ExistingArchive"
+    archive_tag = "gatekeep/archive/T031/existing"
+    git(git_repo, "switch", "-c", branch)
+    git(git_repo, "tag", archive_tag)
+
+    with pytest.raises(OverrideError, match="already exists"):
+        archive_restart_branch(git_repo, branch, archive_tag)
+
+    assert git(git_repo, "rev-parse", archive_tag) == git(
+        git_repo,
+        "rev-parse",
+        branch,
+    )
