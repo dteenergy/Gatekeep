@@ -217,3 +217,8 @@ Entry format:
 - Done: Added project registry add/list/remove operations, random `gk-` IDs, fingerprints, `.gatekeep/project.yaml`, unique aliases, and required task aliases (AC-76, AC-77).
 - Decisions: Registry data is stored atomically in JSON.
 - Commits: T041: add project registry
+
+## T042 — 2026-12-16 — Accepted
+- Done: Added project relink success for exact fingerprint matches and rejection for mismatches (AC-78).
+- Decisions: Relink atomically updates the registry path and target `.gatekeep/project.yaml`.
+- Commits: T042: add project relink

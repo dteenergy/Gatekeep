@@ -62,3 +62,53 @@ def test_list_and_remove_projects(tmp_path: Path) -> None:
     removed = projects.remove_project(registry_file, "app")
     assert removed.alias == "app"
     assert projects.list_projects(registry_file) == []
+
+
+@pytest.mark.criterion("AC-78")
+def test_relink_succeeds_only_when_fingerprint_matches(tmp_path: Path) -> None:
+    registry_file = tmp_path / "registry.json"
+    old_repo = tmp_path / "old-repo"
+    new_repo = tmp_path / "new-repo"
+    old_repo.mkdir()
+    new_repo.mkdir()
+    projects.add_project(
+        registry_file,
+        old_repo,
+        "app",
+        "abc123",
+        "https://example.invalid/repo.git",
+    )
+
+    relinked = projects.relink_project(
+        registry_file=registry_file,
+        alias="app",
+        new_repo_path=new_repo,
+        new_fingerprint="abc123|https://example.invalid/repo.git",
+    )
+
+    assert relinked.alias == "app"
+    assert relinked.path == str(new_repo.resolve())
+
+
+@pytest.mark.criterion("AC-78")
+def test_relink_rejects_fingerprint_mismatch(tmp_path: Path) -> None:
+    registry_file = tmp_path / "registry.json"
+    old_repo = tmp_path / "old-repo"
+    new_repo = tmp_path / "new-repo"
+    old_repo.mkdir()
+    new_repo.mkdir()
+    projects.add_project(
+        registry_file,
+        old_repo,
+        "app",
+        "abc123",
+        "https://example.invalid/repo.git",
+    )
+
+    with pytest.raises(ProjectRegistryError, match="fingerprint"):
+        projects.relink_project(
+            registry_file=registry_file,
+            alias="app",
+            new_repo_path=new_repo,
+            new_fingerprint="different",
+        )

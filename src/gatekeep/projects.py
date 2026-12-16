@@ -147,3 +147,53 @@ def remove_project(
         raise ProjectRegistryError(f"project alias not found: {alias}")
     _write_registry(Path(registry_file), remaining)
     return removed
+
+
+def relink_project(
+    registry_file: Path,
+    alias: str,
+    new_repo_path: Path,
+    new_fingerprint: str,
+) -> RegisteredProject:
+    """Relink a registered project only when the fingerprint matches."""
+    registry_path = Path(registry_file)
+    registry = _load_registry(registry_path)
+    matched: dict[str, str] | None = None
+    for record in registry:
+        if record["alias"] == alias:
+            matched = record
+            break
+    if matched is None:
+        raise ProjectRegistryError(f"project alias not found: {alias}")
+    if matched["fingerprint"] != new_fingerprint:
+        raise ProjectRegistryError(
+            "project fingerprint mismatch; relink refused"
+        )
+
+    new_repo = Path(new_repo_path).resolve()
+    if not new_repo.is_dir():
+        raise ProjectRegistryError(
+            f"relink path does not exist: {new_repo}"
+        )
+
+    for record in registry:
+        if record["alias"] == alias:
+            record["path"] = str(new_repo)
+
+    _write_registry(registry_path, registry)
+    gatekeep_dir = new_repo / ".gatekeep"
+    gatekeep_dir.mkdir(parents=True, exist_ok=True)
+    project_file = gatekeep_dir / "project.yaml"
+    project_file.write_text(
+        f"project_id: {matched['project_id']}\n"
+        f"alias: {alias}\n"
+        f"fingerprint: {matched['fingerprint']}\n",
+        encoding="utf-8",
+    )
+
+    return RegisteredProject(
+        project_id=matched["project_id"],
+        alias=alias,
+        path=str(new_repo),
+        fingerprint=matched["fingerprint"],
+    )
