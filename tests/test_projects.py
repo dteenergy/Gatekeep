@@ -1,0 +1,64 @@
+from pathlib import Path
+
+import pytest
+
+from gatekeep.projects import ProjectRegistryError, RegisteredProject
+import gatekeep.projects as projects
+
+
+@pytest.mark.criterion("AC-76")
+def test_add_project_creates_id_fingerprint_and_registry(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    registry_file = tmp_path / "registry.json"
+
+    project = projects.add_project(
+        registry_file=registry_file,
+        repo_path=repo,
+        alias="app",
+        root_commit_hash="abc123",
+        origin_url="https://example.invalid/repo.git",
+    )
+
+    assert isinstance(project, RegisteredProject)
+    assert project.project_id.startswith("gk-")
+    assert len(project.project_id) == 11
+    assert project.alias == "app"
+    assert "abc123" in project.fingerprint
+    assert "example.invalid/repo.git" in project.fingerprint
+    assert registry_file.is_file()
+    assert (repo / ".gatekeep" / "project.yaml").is_file()
+
+
+@pytest.mark.criterion("AC-77")
+def test_aliases_are_unique(tmp_path: Path) -> None:
+    registry_file = tmp_path / "registry.json"
+    repo_one = tmp_path / "repo-one"
+    repo_two = tmp_path / "repo-two"
+    repo_one.mkdir()
+    repo_two.mkdir()
+    projects.add_project(registry_file, repo_one, "app", "111", None)
+
+    with pytest.raises(ProjectRegistryError, match="alias"):
+        projects.add_project(registry_file, repo_two, "app", "222", None)
+
+
+@pytest.mark.criterion("AC-77")
+def test_task_commands_require_alias() -> None:
+    with pytest.raises(ProjectRegistryError, match="alias"):
+        projects.resolve_task_project(alias=None)
+
+
+@pytest.mark.criterion("AC-76")
+def test_list_and_remove_projects(tmp_path: Path) -> None:
+    registry_file = tmp_path / "registry.json"
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    projects.add_project(registry_file, repo, "app", "abc123", None)
+
+    listed = projects.list_projects(registry_file)
+    assert [project.alias for project in listed] == ["app"]
+
+    removed = projects.remove_project(registry_file, "app")
+    assert removed.alias == "app"
+    assert projects.list_projects(registry_file) == []

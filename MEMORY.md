@@ -212,3 +212,8 @@ Entry format:
 - Done: Added an offline end-to-end smoke run across prompt assembly, fake local model POST, agent terminal deliverable, trace, and sample target repo (T040 integration check).
 - Decisions: Smoke tests use scripted fake model responses only and never call a real model or network.
 - Commits: T040: add end-to-end smoke run
+
+## T041 — 2026-12-16 — Accepted
+- Done: Added project registry add/list/remove operations, random `gk-` IDs, fingerprints, `.gatekeep/project.yaml`, unique aliases, and required task aliases (AC-76, AC-77).
+- Decisions: Registry data is stored atomically in JSON.
+- Commits: T041: add project registry
