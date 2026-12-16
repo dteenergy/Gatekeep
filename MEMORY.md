@@ -207,3 +207,8 @@ Entry format:
 - Done: Added Coordinator eligible-task consistency confirmation against SPEC, PRD, and accepted MEMORY while preserving the selected task (AC-12).
 - Decisions: Missing/contradictory criteria and accepted-task conflicts stop selection.
 - Commits: T039: add task consistency check
+
+## T040 — 2026-12-16 — Accepted
+- Done: Added an offline end-to-end smoke run across prompt assembly, fake local model POST, agent terminal deliverable, trace, and sample target repo (T040 integration check).
+- Decisions: Smoke tests use scripted fake model responses only and never call a real model or network.
+- Commits: T040: add end-to-end smoke run

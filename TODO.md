@@ -60,7 +60,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T037 Agent runner tool loop and trace — AC-20, AC-21, AC-22, AC-23 — depends: T014, T036
 - [x] T038 Prompt assembly, context bundles, prompt files — AC-84, AC-85, AC-86, AC-87, AC-88 — depends: T037
 - [x] T039 Coordinator task consistency check — AC-12 — depends: T038, T007
-- [ ] T040 End-to-end smoke run on a sample target repo — AC: none (integration check of all above with real models) — depends: T034, T039
+- [x] T040 End-to-end smoke run on a sample target repo — AC: none (integration check of all above with real models) — depends: T034, T039
 
 ## Phase6 — Projects and CLI
 
