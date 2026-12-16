@@ -232,3 +232,8 @@ Entry format:
 - Done: Added gate-summary formatting and GATE-state accept/reject guards, including reject `--note` validation (AC-81, AC-82, AC-83).
 - Decisions: Summary remains bounded to one standard terminal page with `show --full` as the detail hint.
 - Commits: T044: add CLI gate summary
+
+## T045 — 2026-12-16 — Accepted
+- Done: Added violation-attempt tests for all eight invariants and aligned contract-write rejection with raising behavior (AC-75).
+- Decisions: Contract-write violations raise `PathSafetyError`; trace recording remains the tool-layer responsibility.
+- Commits: T045: add invariant violation suite

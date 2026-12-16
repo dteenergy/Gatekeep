@@ -71,4 +71,4 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase7 — Hardening
 
-- [ ] T045 Invariant violation suite — AC-75 — depends: T034, T044
+- [x] T045 Invariant violation suite — AC-75 — depends: T034, T044

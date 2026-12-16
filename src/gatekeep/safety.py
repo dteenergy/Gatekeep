@@ -50,13 +50,12 @@ def reject_contract_write(
     contract_names = {"PRD.md", "SPEC.md"}
 
     if resolved.name not in contract_names:
-        raise PathSafetyError(
-            f"contract write protection only applies to PRD.md/SPEC.md: "
-            f"{requested_path}"
+        return PathTrace(
+            tool="write_file",
+            path=requested_path,
+            reason=f"path accepted; not a protected contract",
         )
 
-    return PathTrace(
-        tool="write_file",
-        path=requested_path,
-        reason=f"contract write protection rejects {resolved.name}",
+    raise PathSafetyError(
+        f"contract write protection rejects {resolved.name}"
     )

@@ -122,15 +122,12 @@ def test_symlink_within_repo_is_allowed(tmp_path: Path) -> None:
 
 @pytest.mark.criterion("AC-13")
 @pytest.mark.parametrize("contract_name", ["PRD.md", "SPEC.md"])
-def test_contract_write_is_rejected_and_traced(
+def test_contract_write_is_rejected(
     tmp_path: Path,
     contract_name: str,
 ) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
 
-    trace = reject_contract_write(repo_root, contract_name)
-
-    assert trace.tool == "write_file"
-    assert trace.path == contract_name
-    assert "contract" in trace.reason.lower()
+    with pytest.raises(PathSafetyError, match="contract"):
+        reject_contract_write(repo_root, contract_name)
