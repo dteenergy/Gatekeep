@@ -152,3 +152,8 @@ Entry format:
 - Done: Added Gatekeep checkpoint refs for INSTRUCT, RED_VERIFY, GREEN_VERIFY, and REVIEW_VALIDATE, excluding branch history and remote pushes (AC-67).
 - Decisions: Checkpoint refs use `refs/gatekeep/<task>/r<N>/<stage>` exactly.
 - Commits: T028: add checkpoint refs
+
+## T029 — 2026-12-15 — Accepted
+- Done: Added live/stale repository lock handling, first/second SIGINT behavior, lock release, and active-run limit validation (AC-68, AC-69, AC-79).
+- Decisions: Stale same-host locks are reclaimed as INTERRUPTED; active-run limit lists all active runs.
+- Commits: T029: add repo lock and interruption handling

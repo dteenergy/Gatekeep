@@ -46,7 +46,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 - [x] T027 Atomic task state, journal, config snapshot — AC-5, AC-66 — depends: T010
 - [x] T028 Checkpoint refs — AC-67 — depends: T027, T022
-- [ ] T029 Repo lock and interruption handling — AC-68, AC-69, AC-79 — depends: T027
+- [x] T029 Repo lock and interruption handling — AC-68, AC-69, AC-79 — depends: T027
 - [ ] T030 Resume checks and step re-run — AC-70, AC-71 — depends: T028, T029
 - [ ] T031 Override commands — AC-72, AC-73 — depends: T030
 - [ ] T032 Rebaseline trigger, human commit, contract diff — AC-59, AC-60, AC-61 — depends: T030, T005
