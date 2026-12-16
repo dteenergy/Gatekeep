@@ -67,7 +67,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T041 Project registry: add, list, remove, aliases — AC-76, AC-77 — depends: T004
 - [x] T042 Project relink by fingerprint — AC-78 — depends: T041
 - [x] T043 Active run limit per user — AC-80 — depends: T041, T029
-- [ ] T044 CLI commands and gate summary — AC-81, AC-82, AC-83 — depends: T026, T031, T041
+- [x] T044 CLI commands and gate summary — AC-81, AC-82, AC-83 — depends: T026, T031, T041
 
 ## Phase7 — Hardening
 

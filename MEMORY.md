@@ -227,3 +227,8 @@ Entry format:
 - Done: Added active-run capacity checks, allowing starts below the limit and refusing at/above it with the live-run list (AC-80).
 - Decisions: Active-run checks preserve the live-run list in the capacity result.
 - Commits: T043: add active run limit
+
+## T044 — 2026-12-16 — Accepted
+- Done: Added gate-summary formatting and GATE-state accept/reject guards, including reject `--note` validation (AC-81, AC-82, AC-83).
+- Decisions: Summary remains bounded to one standard terminal page with `show --full` as the detail hint.
+- Commits: T044: add CLI gate summary
