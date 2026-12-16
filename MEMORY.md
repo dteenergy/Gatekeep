@@ -202,3 +202,8 @@ Entry format:
 - Done: Added prompt assembly in four-part order, role/mode context bundles, placeholder/template safety, prompt SHA-256 hashes, and project prompt append behavior (AC-84, AC-85, AC-86, AC-87, AC-88).
 - Decisions: Project prompt appends after the role prompt and never replaces mode blocks.
 - Commits: T038: add prompt assembly
+
+## T039 — 2026-12-16 — Accepted
+- Done: Added Coordinator eligible-task consistency confirmation against SPEC, PRD, and accepted MEMORY while preserving the selected task (AC-12).
+- Decisions: Missing/contradictory criteria and accepted-task conflicts stop selection.
+- Commits: T039: add task consistency check
