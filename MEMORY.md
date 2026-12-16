@@ -182,3 +182,8 @@ Entry format:
 - Done: Added kill-at-every-step recovery simulations for accept substeps and task states, with deduplicated accept resume (AC-74).
 - Decisions: Recovered runs converge to the uninterrupted accepted final state.
 - Commits: T034: add kill-at-every-step recovery test
+
+## T035 — 2026-12-16 — Accepted
+- Done: Added an OpenAI-compatible local chat-completions client with payload construction, num_ctx options, and 3-attempt timeout retry with backoff (AC-18).
+- Decisions: Transport failures retry twice, then fail with a permanent model-client error.
+- Commits: T035: add model client

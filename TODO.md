@@ -55,7 +55,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase5 — Real model runner and prompts
 
-- [ ] T035 OpenAI-compatible model client with retries — AC-18 — depends: T001
+- [x] T035 OpenAI-compatible model client with retries — AC-18 — depends: T001
 - [ ] T036 Prompt size guard — AC-17 — depends: T035
 - [ ] T037 Agent runner tool loop and trace — AC-20, AC-21, AC-22, AC-23 — depends: T014, T036
 - [ ] T038 Prompt assembly, context bundles, prompt files — AC-84, AC-85, AC-86, AC-87, AC-88 — depends: T037
