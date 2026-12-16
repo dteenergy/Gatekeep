@@ -177,3 +177,8 @@ Entry format:
 - Done: Added impact reports, earliest-stage validation, changed/removed freeze release, no-confirm continuation, and SUPERSEDED no-merge handling (AC-62, AC-63, AC-64, AC-65).
 - Decisions: Only frozen tests tagged with changed or removed criteria are unfrozen.
 - Commits: T033: add impact and selective unfreeze
+
+## T034 — 2026-12-16 — Accepted
+- Done: Added kill-at-every-step recovery simulations for accept substeps and task states, with deduplicated accept resume (AC-74).
+- Decisions: Recovered runs converge to the uninterrupted accepted final state.
+- Commits: T034: add kill-at-every-step recovery test
