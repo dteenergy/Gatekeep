@@ -27,6 +27,14 @@ class LockAcquireResult:
     state: TaskState
 
 
+@dataclass(frozen=True)
+class ActiveRunCapacity:
+    """Result of checking active-run capacity."""
+
+    allowed: bool
+    active_runs: tuple[str, ...]
+
+
 def acquire_repo_lock(
     existing_lock: RepoLock | None,
     current_host: str,
@@ -81,3 +89,20 @@ def check_active_run_limit(
         raise LockError(
             f"active run limit reached; active runs: {', '.join(active_runs)}"
         )
+
+
+def check_active_run_capacity(
+    active_runs: tuple[str, ...],
+    max_active_runs: int,
+) -> ActiveRunCapacity:
+    """Check whether a new run can start and preserve the live-run list."""
+    normalized = tuple(active_runs)
+    if len(normalized) >= max_active_runs:
+        raise LockError(
+            f"active run limit reached; active runs: "
+            f"{', '.join(normalized)}"
+        )
+    return ActiveRunCapacity(
+        allowed=True,
+        active_runs=normalized,
+    )

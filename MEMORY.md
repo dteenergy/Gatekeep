@@ -222,3 +222,8 @@ Entry format:
 - Done: Added project relink success for exact fingerprint matches and rejection for mismatches (AC-78).
 - Decisions: Relink atomically updates the registry path and target `.gatekeep/project.yaml`.
 - Commits: T042: add project relink
+
+## T043 — 2026-12-16 — Accepted
+- Done: Added active-run capacity checks, allowing starts below the limit and refusing at/above it with the live-run list (AC-80).
+- Decisions: Active-run checks preserve the live-run list in the capacity result.
+- Commits: T043: add active run limit
