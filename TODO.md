@@ -50,7 +50,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T030 Resume checks and step re-run — AC-70, AC-71 — depends: T028, T029
 - [x] T031 Override commands — AC-72, AC-73 — depends: T030
 - [x] T032 Rebaseline trigger, human commit, contract diff — AC-59, AC-60, AC-61 — depends: T030, T005
-- [ ] T033 Impact report, selective unfreeze, superseded tasks — AC-62, AC-63, AC-64, AC-65 — depends: T032, T017
+- [x] T033 Impact report, selective unfreeze, superseded tasks — AC-62, AC-63, AC-64, AC-65 — depends: T032, T017
 - [ ] T034 Kill-at-every-step recovery test — AC-74 — depends: T026, T031, T033
 
 ## Phase5 — Real model runner and prompts

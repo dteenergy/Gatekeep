@@ -172,3 +172,8 @@ Entry format:
 - Done: Added rebaseline triggering, human-authored contract commit metadata, and criterion/TODO contract diffs with text hashes (AC-59, AC-60, AC-61).
 - Decisions: Contract changes enter REBASELINE; unchanged contracts require an override note.
 - Commits: T032: add rebaseline and contract diff
+
+## T033 — 2026-12-16 — Accepted
+- Done: Added impact reports, earliest-stage validation, changed/removed freeze release, no-confirm continuation, and SUPERSEDED no-merge handling (AC-62, AC-63, AC-64, AC-65).
+- Decisions: Only frozen tests tagged with changed or removed criteria are unfrozen.
+- Commits: T033: add impact and selective unfreeze
