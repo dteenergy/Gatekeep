@@ -172,4 +172,4 @@ Gatekeep is developed through the contracts it enforces: requirements trace from
 
 ## License
 
-To be decided.
+Proprietary and confidential to DTE Energy. See [LICENSE](LICENSE).
