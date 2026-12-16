@@ -162,3 +162,8 @@ Entry format:
 - Done: Added ordered resume fingerprint/branch/working-tree/contract checks and interrupted-step rerun with partial-output discard (AC-70, AC-71).
 - Decisions: Contract changes enter REBASELINE; dirty worktrees require keep/discard choice.
 - Commits: T030: add resume checks
+
+## T031 — 2026-12-16 — Accepted
+- Done: Added override note requirements, resume/rewind/restart/abandon guards, and no-history-deletion enforcement (AC-72, AC-73).
+- Decisions: Rewind marks later rounds abandoned; restart archives the branch before recreation.
+- Commits: T031: add override commands
