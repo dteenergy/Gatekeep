@@ -242,3 +242,8 @@ Entry format:
 - Done: Added the complete role and mode prompt templates to package data and verified wheel metadata, console installation, license inclusion, clean external execution, and exclusion of development/state files (AC-89).
 - Decisions: none
 - Commits: T046: add wheel packaging and prompt assets
+
+## T047 — 2026-12-17 — Accepted
+- Done: Added schema-versioned registry, project, task-state, event, evidence, and snapshot persistence with fail-closed validation, unsupported-version errors, and no-overwrite guarantees (AC-90).
+- Decisions: Current persisted-state schema version is 1; invalid state is rejected before CLI run or model side effects.
+- Commits: T047: add schema-versioned state validation

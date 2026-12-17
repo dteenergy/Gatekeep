@@ -4,6 +4,8 @@ import json
 from enum import Enum
 from pathlib import Path
 
+from gatekeep.state_validation import SCHEMA_VERSION
+
 
 class TaskState(str, Enum):
     """States in the Gatekeep task loop."""
@@ -81,7 +83,10 @@ class TaskEngine:
             f".{self.state_file.name}.tmp"
         )
         with temporary_file.open("w", encoding="utf-8") as state_stream:
-            payload = {"state": self.state.value}
+            payload = {
+                "schema_version": SCHEMA_VERSION,
+                "state": self.state.value,
+            }
             if self.blocked_deliverable:
                 payload["blocked_deliverable"] = self.blocked_deliverable
             json.dump(payload, state_stream)

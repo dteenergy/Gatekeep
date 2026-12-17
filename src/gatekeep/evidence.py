@@ -6,6 +6,12 @@ import json
 from pathlib import Path
 from typing import Mapping
 
+from gatekeep.state_validation import (
+    SCHEMA_VERSION,
+    StateValidationError,
+    validate_persisted_path,
+)
+
 
 class EvidenceError(Exception):
     """Raised when evidence cannot be created or verified."""
@@ -50,6 +56,12 @@ class EvidenceRecord:
                 f"missing evidence fields: {', '.join(missing)}"
             )
 
+        if state_file.is_file():
+            try:
+                validate_persisted_path(state_file, "task_state")
+            except StateValidationError as error:
+                raise EvidenceError(str(error)) from error
+
         evidence_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -57,7 +69,9 @@ class EvidenceRecord:
             f".{evidence_file.name}.tmp"
         )
         with evidence_tmp.open("w", encoding="utf-8") as evidence_stream:
-            json.dump(dict(payload), evidence_stream, sort_keys=True)
+            evidence_payload = dict(payload)
+            evidence_payload["schema_version"] = SCHEMA_VERSION
+            json.dump(evidence_payload, evidence_stream, sort_keys=True)
             evidence_stream.write("\n")
             evidence_stream.flush()
         evidence_tmp.replace(evidence_file)
@@ -73,6 +87,7 @@ class EvidenceRecord:
             if isinstance(loaded, dict):
                 state_payload = loaded
         state_payload["evidence_hash"] = content_hash
+        state_payload["schema_version"] = SCHEMA_VERSION
 
         state_tmp = state_file.with_name(f".{state_file.name}.tmp")
         with state_tmp.open("w", encoding="utf-8") as state_stream:

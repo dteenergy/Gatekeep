@@ -73,6 +73,7 @@ def test_partial_state_updates_survive_reconstruction(tmp_path: Path) -> None:
 
     assert recovered == {
         "completed_steps": ["decision", "tick_todo", "append_memory"],
+        "schema_version": 1,
         "state": "ACCEPTING",
         "task_id": "T034",
     }

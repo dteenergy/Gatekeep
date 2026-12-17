@@ -5,6 +5,12 @@ import json
 from pathlib import Path
 from typing import Mapping
 
+from gatekeep.state_validation import (
+    SCHEMA_VERSION,
+    StateValidationError,
+    validate_persisted_path,
+)
+
 
 class PersistenceError(Exception):
     """Raised when task persistence is invalid."""
@@ -29,12 +35,17 @@ class TaskStateStore:
         """Merge updates and atomically replace state.json."""
         existing: dict[str, object] = {}
         if self.state_file.is_file():
-            with self.state_file.open("r", encoding="utf-8") as state_stream:
-                loaded = json.load(state_stream)
+            try:
+                validate_persisted_path(self.state_file, "task_state")
+                with self.state_file.open("r", encoding="utf-8") as state_stream:
+                    loaded = json.load(state_stream)
+            except StateValidationError as error:
+                raise PersistenceError(str(error)) from error
             if isinstance(loaded, dict):
                 existing = loaded
 
         existing.update(updates)
+        existing["schema_version"] = SCHEMA_VERSION
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.state_file.with_name(
             f".{self.state_file.name}.tmp"
@@ -56,9 +67,16 @@ class TaskJournal:
     def append(self, event: Mapping[str, object]) -> None:
         """Append one JSON line to events.jsonl."""
         self.journal_file.parent.mkdir(parents=True, exist_ok=True)
+        if self.journal_file.is_file():
+            try:
+                validate_persisted_path(self.journal_file, "events")
+            except StateValidationError as error:
+                raise PersistenceError(str(error)) from error
+        record = dict(event)
+        record["schema_version"] = SCHEMA_VERSION
         with self.journal_file.open("a", encoding="utf-8") as journal_stream:
             journal_stream.write(
-                json.dumps(dict(event), sort_keys=True) + "\n"
+                json.dumps(record, sort_keys=True) + "\n"
             )
 
 
@@ -77,8 +95,10 @@ class ConfigSnapshot:
         temporary = self.snapshot_file.with_name(
             f".{self.snapshot_file.name}.tmp"
         )
+        payload = dict(resolved_config)
+        payload["schema_version"] = SCHEMA_VERSION
         with temporary.open("w", encoding="utf-8") as snapshot_stream:
-            json.dump(dict(resolved_config), snapshot_stream, sort_keys=True)
+            json.dump(payload, snapshot_stream, sort_keys=True)
             snapshot_stream.write("\n")
             snapshot_stream.flush()
         temporary.replace(self.snapshot_file)

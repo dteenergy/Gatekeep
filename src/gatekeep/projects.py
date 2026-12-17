@@ -4,6 +4,12 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
+from gatekeep.state_validation import (
+    SCHEMA_VERSION,
+    StateValidationError,
+    validate_persisted_path,
+)
+
 
 class ProjectRegistryError(Exception):
     """Raised when project registry operations are invalid."""
@@ -24,9 +30,13 @@ def _load_registry(registry_file: Path) -> list[dict[str, str]]:
     registry_path = Path(registry_file)
     if not registry_path.is_file():
         return []
-    with registry_path.open("r", encoding="utf-8") as registry_stream:
-        import json
-        loaded = json.load(registry_stream)
+    import json
+    try:
+        validate_persisted_path(registry_path, "registry")
+        with registry_path.open("r", encoding="utf-8") as registry_stream:
+            loaded = json.load(registry_stream)
+    except StateValidationError as error:
+        raise ProjectRegistryError(str(error)) from error
     if not isinstance(loaded, list):
         raise ProjectRegistryError("project registry must be a JSON list")
     return loaded
@@ -87,6 +97,7 @@ def add_project(
         "alias": project.alias,
         "path": project.path,
         "fingerprint": project.fingerprint,
+        "schema_version": SCHEMA_VERSION,
     })
     _write_registry(registry_path, registry)
 
@@ -95,6 +106,7 @@ def add_project(
     project_file = gatekeep_dir / "project.yaml"
     with project_file.open("w", encoding="utf-8") as project_stream:
         project_stream.write(
+            f"schema_version: {SCHEMA_VERSION}\n"
             f"project_id: {project.project_id}\n"
             f"alias: {alias}\n"
             f"fingerprint: {fingerprint}\n"
@@ -203,6 +215,7 @@ def relink_project(
     gatekeep_dir.mkdir(parents=True, exist_ok=True)
     project_file = gatekeep_dir / "project.yaml"
     project_file.write_text(
+        f"schema_version: {SCHEMA_VERSION}\n"
         f"project_id: {matched['project_id']}\n"
         f"alias: {alias}\n"
         f"fingerprint: {matched['fingerprint']}\n",

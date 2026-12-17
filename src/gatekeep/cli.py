@@ -16,6 +16,10 @@ from gatekeep.contracts import (
 from gatekeep.paths import GatekeepPaths, resolve_gatekeep_paths
 from gatekeep.locks import LockError, check_active_run_limit
 from gatekeep.persistence import TaskStateStore
+from gatekeep.state_validation import (
+    StateValidationError,
+    validate_persisted_path,
+)
 from gatekeep.projects import (
     ProjectRegistryError,
     RegisteredProject,
@@ -216,6 +220,10 @@ def _read_state(state_file: Path) -> dict[str, object]:
     """Read a task state mapping or raise a clear CLI error."""
     if not state_file.is_file():
         raise GateSummaryError("no active task state")
+    try:
+        validate_persisted_path(state_file, "task_state")
+    except StateValidationError as error:
+        raise GateSummaryError(str(error)) from error
     with state_file.open("r", encoding="utf-8") as state_stream:
         state = json.load(state_stream)
     if not isinstance(state, dict):
@@ -243,6 +251,24 @@ def _run_command(
         paths.registry_file,
     )
     repo = Path(project.path)
+    target_project_file = repo / ".gatekeep" / "project.yaml"
+    if target_project_file.is_file():
+        try:
+            validate_persisted_path(target_project_file, "project")
+        except StateValidationError as error:
+            raise GateSummaryError(str(error)) from error
+
+    project_state_dir = paths.projects_dir / project.project_id
+    for evidence_file in project_state_dir.rglob("evidence.json"):
+        try:
+            validate_persisted_path(evidence_file, "evidence")
+        except StateValidationError as error:
+            raise GateSummaryError(str(error)) from error
+    for events_file in project_state_dir.rglob("events.jsonl"):
+        try:
+            validate_persisted_path(events_file, "events")
+        except StateValidationError as error:
+            raise GateSummaryError(str(error)) from error
     user_config, project_config = _project_config_paths(repo)
     config = load_config(user_config, project_config)
     spec = parse_spec_criteria(
