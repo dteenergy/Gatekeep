@@ -4,6 +4,7 @@ import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
+import socket
 import subprocess
 
 from gatekeep.config import ConfigError, load_config
@@ -14,7 +15,11 @@ from gatekeep.contracts import (
     select_next_task,
 )
 from gatekeep.paths import GatekeepPaths, resolve_gatekeep_paths
-from gatekeep.locks import LockError, check_active_run_limit
+from gatekeep.locks import (
+    LockError,
+    acquire_lock_file,
+    check_active_run_limit,
+)
 from gatekeep.persistence import TaskStateStore
 from gatekeep.state_validation import (
     StateValidationError,
@@ -251,6 +256,19 @@ def _run_command(
         paths.registry_file,
     )
     repo = Path(project.path)
+    lock = acquire_lock_file(repo, socket.gethostname())
+    try:
+        _select_next_task(project, repo, paths)
+    finally:
+        lock.release()
+
+
+def _select_next_task(
+    project: RegisteredProject,
+    repo: Path,
+    paths: GatekeepPaths,
+) -> None:
+    """Select and persist the next task while holding the repository lock."""
     target_project_file = repo / ".gatekeep" / "project.yaml"
     if target_project_file.is_file():
         try:

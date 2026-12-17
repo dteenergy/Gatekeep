@@ -247,3 +247,8 @@ Entry format:
 - Done: Added schema-versioned registry, project, task-state, event, evidence, and snapshot persistence with fail-closed validation, unsupported-version errors, and no-overwrite guarantees (AC-90).
 - Decisions: Current persisted-state schema version is 1; invalid state is rejected before CLI run or model side effects.
 - Commits: T047: add schema-versioned state validation
+
+## T048 — 2026-12-17 — Accepted
+- Done: Added atomic repository lock-file creation, same-host stale reclamation, foreign-host refusal, ownership-aware release, and real CLI run locking with multi-process contention tests (AC-91).
+- Decisions: A short-lived non-blocking flock guard serializes lock-file inspection and stale reclamation; only the owner may release its matching record.
+- Commits: T048: add atomic repository locks
