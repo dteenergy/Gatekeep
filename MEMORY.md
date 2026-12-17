@@ -252,3 +252,8 @@ Entry format:
 - Done: Added atomic repository lock-file creation, same-host stale reclamation, foreign-host refusal, ownership-aware release, and real CLI run locking with multi-process contention tests (AC-91).
 - Decisions: A short-lived non-blocking flock guard serializes lock-file inspection and stale reclamation; only the owner may release its matching record.
 - Commits: T048: add atomic repository locks
+
+## T049 — 2026-12-17 — Accepted
+- Done: Added clean-wheel release acceptance for installed CLI state lifecycle, isolated GATEKEEP_HOME, localhost structured OpenAI tool calls, terminal-tool execution, and tracing (AC-1, AC-2, AC-18 to AC-23, AC-68 to AC-74, AC-89 to AC-91).
+- Decisions: OpenAI responses may terminate with either text content or valid structured function tool calls; malformed calls are ignored by the client and never become deliverables.
+- Commits: T049: add clean-wheel release acceptance
