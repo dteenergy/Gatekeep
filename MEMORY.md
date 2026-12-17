@@ -237,3 +237,8 @@ Entry format:
 - Done: Added violation-attempt tests for all eight invariants and aligned contract-write rejection with raising behavior (AC-75).
 - Decisions: Contract-write violations raise `PathSafetyError`; trace recording remains the tool-layer responsibility.
 - Commits: T045: add invariant violation suite
+
+## T046 — 2026-12-17 — Accepted
+- Done: Added the complete role and mode prompt templates to package data and verified wheel metadata, console installation, license inclusion, clean external execution, and exclusion of development/state files (AC-89).
+- Decisions: none
+- Commits: T046: add wheel packaging and prompt assets
