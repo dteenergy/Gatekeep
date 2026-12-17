@@ -72,3 +72,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 ## Phase7 — Hardening
 
 - [x] T045 Invariant violation suite — AC-75 — depends: T034, T044
+- [ ] T046 Installable wheel and console entry point — AC-89 — depends: T038, T044
+- [ ] T047 Schema-versioned persisted-state validation — AC-90 — depends: T027, T041
+- [ ] T048 Atomic repository lock acquisition — AC-91 — depends: T029
+- [ ] T049 Clean-wheel and release acceptance smoke suite — AC-1, AC-2, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-68, AC-69, AC-70, AC-71, AC-72, AC-73, AC-74, AC-89, AC-90, AC-91 — depends: T046, T047, T048

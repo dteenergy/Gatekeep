@@ -31,6 +31,12 @@ Gatekeep v1 is a per-user Python CLI that drives three local models (Coordinator
 | Inference | Any OpenAI-compatible `/v1/chat/completions` endpoint with tool-calling support |
 | Target test runner | pytest |
 
+The release acceptance suite shall install and exercise a built wheel in a clean
+environment, use a loopback OpenAI-compatible fake endpoint with tool-call
+responses, and run the SPEC-required Linux/macOS process and filesystem tests.
+These checks validate existing runtime requirements; they do not change the
+product surface.
+
 ## 3. Install layout and state location (FR-40, FR-41)
 
 ```text
@@ -52,6 +58,7 @@ Gatekeep v1 is a per-user Python CLI that drives three local models (Coordinator
 
 - **AC-1** Gatekeep shall run from any directory without root privileges, system services, or writes outside `<install_dir>`, `GATEKEEP_HOME`, and registered target repos.
 - **AC-2** If `GATEKEEP_HOME` is set, all state shall be read from and written to that path instead of `<install_dir>/state/`.
+- **AC-89** Gatekeep shall provide an installable Python wheel that exposes the `gatekeep` console command. The installed command shall function without the source checkout and shall retain the same `<install_dir>`, `GATEKEEP_HOME`, and registered-repository write boundaries. The wheel shall include Gatekeep runtime code, role and mode prompt templates, package metadata, and license text; development-only files and target-project state shall not be bundled. **[SPEC-PROPOSED]**
 
 ## 4. Configuration (FR-2, FR-42, FR-43)
 
@@ -593,11 +600,13 @@ notes: "..."
 
 - **AC-66** `state.json` shall never be observed partially written.
 - **AC-67** Checkpoint refs shall not appear in branch history and shall not be pushed.
+- **AC-90** Before a run starts or resumes, Gatekeep shall validate `registry.json`, project state, task state, events, and evidence as syntactically valid and schema-compatible data. Persisted state shall include a schema version. Invalid, truncated, or unsupported-version state shall fail closed with the affected path and reason; Gatekeep shall not modify that file, start a model request, or execute a state transition. **[SPEC-PROPOSED]**
 
 ### 13.2 Interruption
 
 - **AC-68** First SIGINT: cancel the in-flight model request, mark INTERRUPTED with the current step, release the lock, exit. Second SIGINT: exit immediately.
 - **AC-69** On start, a lock whose pid is not alive on the same host shall be treated as stale and the task marked INTERRUPTED.
+- **AC-91** A repository lock shall be acquired atomically. If concurrent processes attempt to acquire the same repository lock, at most one shall proceed. A lock from another host shall not be reclaimed automatically. **[SPEC-PROPOSED]**
 
 ### 13.3 Resume
 
@@ -690,6 +699,9 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-10 | Gate summary page-size target | AC-81 |
 | S-11 | Projects may append to, but not replace, role prompts | AC-88 |
 | S-12 | Wording of all role prompts and mode blocks | §6.3 |
+| S-13 | Wheel-based release artifact and console command | AC-89 |
+| S-14 | State schema versioning and fail-closed corruption handling | AC-90 |
+| S-15 | Atomic cross-process locking and foreign-host non-reclamation | AC-91 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -715,9 +727,9 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-25 | AC-24, AC-26 |
 | FR-26 | AC-50, AC-52 to AC-54 |
 | FR-27 to FR-30 | AC-59 to AC-65 |
-| FR-31 to FR-35 | AC-66 to AC-74 |
+| FR-31 to FR-35 | AC-66 to AC-74, AC-90, AC-91 |
 | FR-36 to FR-39 | AC-76 to AC-80 |
-| FR-40, FR-41 | AC-1, AC-2 |
+| FR-40, FR-41 | AC-1, AC-2, AC-89 |
 | FR-42, FR-43 | AC-3 to AC-5, AC-17 |
 | FR-44, FR-45 | AC-23, AC-87, §16 |
 | FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88 |
