@@ -262,3 +262,8 @@ Entry format:
 - Done: Added the production permission-checked tool executor with repository-safe reads/listing, RED/GREEN write scope, frozen and contract write protection, informational test execution, evidence, terminal handoff, and deterministic specialized handlers (AC-94).
 - Decisions: The executor validates role/state permissions itself and dispatches no arbitrary shell; later orchestrator tasks will provide state-specific Git, proposal, and gate handlers.
 - Commits: T050: add production tool executor
+
+## T051 — 2026-12-18 — Accepted
+- Done: Added the production model request/tool-result loop with structured tool execution and feedback, terminal-only deliverables, trace records, turn/time/malformed bounds, and transport retry/backoff (AC-93, AC-18).
+- Decisions: Denied, failed, and malformed tool calls are returned to the model as structured errors; only a valid terminal-tool execution ends the session.
+- Commits: T051: add production model session loop

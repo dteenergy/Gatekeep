@@ -80,7 +80,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 ## Phase8 — Orchestration integration
 
 - [x] T050 Production tool executor — AC-94 — depends: T014, T015, T037
-- [ ] T051 Model session request/tool-result loop — AC-93 — depends: T035, T037, T038, T050
+- [x] T051 Model session request/tool-result loop — AC-93 — depends: T035, T037, T038, T050
 - [ ] T052 Deterministic task orchestrator and state handlers — AC-92 — depends: T010, T027, T039, T051
 - [ ] T053 Branch, worktree, lock, and checkpoint orchestration — AC-92 — depends: T022, T028, T029, T052
 - [ ] T054 Gatekeep-owned RED execution and evidence — AC-95 — depends: T016, T017, T019, T052
