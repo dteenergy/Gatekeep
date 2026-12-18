@@ -72,7 +72,7 @@ Runtime: Python 3.11+ and git. Any OpenAI-compatible local inference endpoint (e
 
 ### 6.2 Gatekeep (the engine)
 
-Deterministic code with no model. It sequences the roles, runs the tests, freezes tests, checks every model action against permissions and rules, executes git operations, persists state, and pauses for the human.
+Deterministic code with no model. It orchestrates the three configured model roles, validates and executes their permission-checked tool calls, runs the tests, freezes tests, checks every model action against permissions and rules, executes git operations, persists authoritative state and evidence, and pauses for the human.
 
 ### 6.3 Human
 
@@ -94,7 +94,7 @@ Authors PRD, SPEC and TODO. Chooses models and settings. Accepts or rejects ever
 
 | ID | Requirement |
 |---|---|
-| FR-6 | Each task shall run in rounds: instructions → RED → GREEN → review → review validation → human gate. |
+| FR-6 | Starting `run <alias>` shall orchestrate each task through rounds of instructions → RED → GREEN → review → review validation → human gate, stopping only at a blocked, interrupted, human-gate, or terminal state. Selecting a task without invoking the required roles and progressing the state machine does not satisfy this requirement. |
 | FR-7 | The Implementer shall write tests before any implementation code. Gatekeep shall verify that the new tests fail for acceptable reasons (assertion or not-implemented errors, not syntax or collection errors) and that existing tests still pass. |
 | FR-8 | After RED is verified, Gatekeep shall record hashes of the tests (freeze). Any change to frozen tests during GREEN shall fail the round. |
 | FR-9 | GREEN shall be verified by Gatekeep's own test run: all tests pass, no regressions, changes only within allowed paths. |

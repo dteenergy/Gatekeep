@@ -76,3 +76,17 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T047 Schema-versioned persisted-state validation — AC-90 — depends: T027, T041
 - [x] T048 Atomic repository lock acquisition — AC-91 — depends: T029
 - [x] T049 Clean-wheel and release acceptance smoke suite — AC-1, AC-2, AC-18, AC-19, AC-20, AC-21, AC-22, AC-23, AC-68, AC-69, AC-70, AC-71, AC-72, AC-73, AC-74, AC-89, AC-90, AC-91 — depends: T046, T047, T048
+
+## Phase8 — Orchestration integration
+
+- [ ] T050 Production tool executor — AC-94 — depends: T014, T015, T037
+- [ ] T051 Model session request/tool-result loop — AC-93 — depends: T035, T037, T038, T050
+- [ ] T052 Deterministic task orchestrator and state handlers — AC-92 — depends: T010, T027, T039, T051
+- [ ] T053 Branch, worktree, lock, and checkpoint orchestration — AC-92 — depends: T022, T028, T029, T052
+- [ ] T054 Gatekeep-owned RED execution and evidence — AC-95 — depends: T016, T017, T019, T052
+- [ ] T055 GREEN verification and review evidence — AC-95 — depends: T018, T019, T054
+- [ ] T056 Reviewer and Coordinator review-routing orchestration — AC-96 — depends: T020, T051, T055
+- [ ] T057 Gate summary and accept/reject transaction — AC-97 — depends: T024, T025, T026, T044, T056
+- [ ] T058 Production resume, overrides, and crash recovery — AC-98 — depends: T030, T031, T034, T057
+- [ ] T059 Proposal and rebaseline orchestration — AC-96, AC-97, AC-98 — depends: T021, T032, T033, T058
+- [ ] T060 Three-role end-to-end integration test — AC-99 — depends: T053, T055, T056, T057, T058, T059

@@ -422,6 +422,17 @@ Side states: BLOCKED, AWAIT_CONTRACTS, REBASELINE, INTERRUPTED, ABANDONED, SUPER
 - **AC-27** The engine shall be the only component that changes state, and every transition shall be persisted (§13) before the next step begins.
 - **AC-28** Every state transition shall be covered by a test using scripted fake models, including every attempt to skip a state.
 
+### 8.1.1 Production orchestration
+
+- **AC-92** `run <alias>` shall drive the persisted task from `SELECT` through the appropriate state handlers until `GATE`, `BLOCKED`, `INTERRUPTED`, or a terminal state. The orchestrator shall perform at most one state-handler step at a time, and the state engine shall persist each verified transition before the next model request or handler begins. Selecting a task and returning in `SELECT` is not sufficient. **[SPEC-PROPOSED]**
+- **AC-93** Each production model session shall use a real request/tool-result loop: structured tool calls shall be schema-validated, role/state permission-checked, executed, and returned to the model until a valid terminal tool is called or the configured turn, malformed-call, or timeout limit is reached. Plain text shall never substitute for a terminal tool. **[SPEC-PROPOSED]**
+- **AC-94** Production tool execution shall provide the tools in §7 through narrow deterministic handlers. No model shall receive a shell or arbitrary command execution. File operations shall use the path, role, state, and packet scope rules; `run_tests` calls made by the Implementer shall remain informational and shall not create verdict evidence. **[SPEC-PROPOSED]**
+- **AC-95** The production orchestrator shall invoke Gatekeep-owned test execution for RED and GREEN, capture JUnit evidence and process output with a timeout, and apply all collection, failure-type, criterion, freeze, scope, removal, skip, and regression rules from AC-36 to AC-40. **[SPEC-PROPOSED]**
+- **AC-96** The production orchestrator shall submit the Reviewer report to independent AC-43 validation, bound invalid-review retries by `review_max`, route valid findings to RED, GREEN, or BLOCKED, and prevent spec-gap requirements from reaching the Implementer. **[SPEC-PROPOSED]**
+- **AC-97** Reaching `GATE` shall render the summary from persisted evidence and review artifacts. `accept` shall execute the complete journaled AC-52-to-AC-58 sequence; `reject` shall write the decision, commit round code and audit artifacts, and create next-round instructions. Merely changing the persisted state does not satisfy either command. **[SPEC-PROPOSED]**
+- **AC-98** A production run interrupted after any completed transition or gate substep shall resume through the orchestrator, detect and skip completed external side effects, and produce the same final repository state as an uninterrupted run without duplicate model deliverables, TODO/MEMORY mutations, commits, or merges. **[SPEC-PROPOSED]**
+- **AC-99** A scripted loopback-endpoint integration test shall exercise `run <alias>` through all three production roles using real repository file tools, Gatekeep-owned pytest, worktree/Git operations, evidence, review routing, a human gate, and accept/reject handling. The test shall assert the final repository state and audit artifacts rather than only individual helper results. **[SPEC-PROPOSED]**
+
 ### 8.2 Instruction packet
 
 ```yaml
@@ -656,7 +667,7 @@ Implemented in code and checked by tests; no configuration can change them.
 | Command | Purpose |
 |---|---|
 | `project add\|list\|relink\|remove` | Manage projects |
-| `run <alias>` | Start the next eligible task |
+| `run <alias>` | Run the next eligible task through model/tool orchestration until a stop state |
 | `status [<alias>\|--all]` | State, active task, last checkpoint, what is awaited |
 | `show <alias>` | Re-display the gate summary |
 | `accept <alias>` | Accept the round |
@@ -702,6 +713,7 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-13 | Wheel-based release artifact and console command | AC-89 |
 | S-14 | State schema versioning and fail-closed corruption handling | AC-90 |
 | S-15 | Atomic cross-process locking and foreign-host non-reclamation | AC-91 |
+| S-16 | Production orchestration composition and three-role integration | AC-92 to AC-99 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -733,4 +745,8 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-42, FR-43 | AC-3 to AC-5, AC-17 |
 | FR-44, FR-45 | AC-23, AC-87, §16 |
 | FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88 |
+| FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99 |
+| FR-7 to FR-10 | AC-94, AC-95 |
+| FR-14 | AC-96 |
+| FR-17 to FR-20, FR-23 | AC-97 |
 | PRD §8 | AC-75, §14 |
