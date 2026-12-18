@@ -307,3 +307,8 @@ Entry format:
 - Done: Added production proposal status handling, human-authored contract commits, contract/TODO diffs, impact validation, selective test unfreeze, rebaseline restart state, and SUPERSEDED handling (AC-16, AC-59 to AC-65, AC-96 to AC-98).
 - Decisions: Rebaseline artifacts remain separate from the human contract commit and are persisted for the final gate; only affected frozen-test criteria are released.
 - Commits: T059: add proposal and rebaseline orchestration
+
+## T060 — 2026-12-18 — Accepted
+- Done: Wired the production runtime so CLI `run` drives Coordinator, Implementer RED, Gatekeep RED verification, Implementer GREEN, Gatekeep GREEN verification, Reviewer, independent review validation, and GATE, with persisted summary and real acceptance merge; added the three-role end-to-end test and updated user documentation (AC-92 to AC-99).
+- Decisions: The runtime owns component composition and error translation while TaskEngine remains the sole state mutator; handler metadata is re-read before every persisted transition.
+- Commits: T060: wire three-role end-to-end runtime

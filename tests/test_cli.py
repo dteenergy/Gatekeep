@@ -4,6 +4,9 @@ import subprocess
 
 from gatekeep.cli import GateSummaryError, gate_summary, reject_round, accept_round
 import gatekeep.cli as cli
+from gatekeep.engine import TaskState
+from gatekeep.orchestrator import OrchestrationResult
+from gatekeep.runtime import RuntimeResult
 
 
 def initialize_repo(repo: Path) -> None:
@@ -20,6 +23,10 @@ def initialize_repo(repo: Path) -> None:
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-qm", "init"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo), "branch", "-M", "main"],
         check=True,
     )
 
@@ -144,6 +151,7 @@ def test_cli_project_add_list_and_remove(
 def test_cli_run_selects_next_eligible_task(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gatekeep_home = tmp_path / "state"
     repo = tmp_path / "repo"
@@ -179,12 +187,24 @@ def test_cli_run_selects_next_eligible_task(
         ]
     )
     capsys.readouterr()
+    monkeypatch.setattr(
+        "gatekeep.runtime.ProductionRuntime.run",
+        lambda runtime: RuntimeResult(
+            OrchestrationResult(
+                state=TaskState.GATE,
+                steps=(TaskState.SELECT,),
+            ),
+            runtime._read_state(),
+        ),
+    )
 
     cli.main(
         ["--gatekeep-home", str(gatekeep_home), "run", "app"]
     )
 
-    assert "selected T001" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "selected T001" in output
+    assert "reached GATE" in output
     state_files = list((gatekeep_home / "projects").glob("*/state.json"))
     assert len(state_files) == 1
     state = state_files[0].read_text(encoding="utf-8")

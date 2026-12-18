@@ -118,6 +118,40 @@ def test_orchestrator_reconstructs_validated_state(tmp_path: Path) -> None:
 
 
 @pytest.mark.criterion("AC-92")
+def test_orchestrator_preserves_handler_persisted_metadata(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "RED",
+                "task_id": "T052",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def handler(state: TaskState) -> str:
+        persisted = json.loads(state_file.read_text())
+        persisted["model_deliverable"] = {"stage": "RED"}
+        state_file.write_text(json.dumps(persisted), encoding="utf-8")
+        return "red_done"
+
+    result = Orchestrator(
+        state_file,
+        TaskState.RED,
+        {TaskState.RED: handler},
+        stop_states=frozenset({TaskState.RED_VERIFY}),
+    ).run()
+
+    persisted = json.loads(state_file.read_text())
+    assert result.state == TaskState.RED_VERIFY
+    assert persisted["model_deliverable"] == {"stage": "RED"}
+
+
+@pytest.mark.criterion("AC-92")
 def test_missing_handler_stops_without_transition(tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"
     orchestrator = Orchestrator(

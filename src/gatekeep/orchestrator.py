@@ -72,6 +72,7 @@ class Orchestrator:
                     f"handler for state {state.value} returned no action"
                 )
 
+            persisted = self._load_persisted()
             self.engine.advance(action)
             steps.append(state)
             persisted = self._merge_transition(persisted)

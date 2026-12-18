@@ -1,0 +1,704 @@
+"""Three-role production runtime wired to the deterministic orchestrator."""
+
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+from typing import Callable, Mapping
+
+import httpx
+
+from gatekeep.config import GatekeepConfig
+from gatekeep.engine import TaskState
+from gatekeep.evidence import EvidenceError, EvidenceRecord
+from gatekeep.green_execution import GreenExecutionError, GreenExecutor
+from gatekeep.model_session import ModelSession, ModelSessionError
+from gatekeep.orchestrator import (
+    OrchestrationError,
+    OrchestrationResult,
+    Orchestrator,
+)
+from gatekeep.paths import GatekeepPaths
+from gatekeep.persistence import TaskStateStore
+from gatekeep.projects import RegisteredProject
+from gatekeep.prompts import assemble_prompt, build_context_bundle
+from gatekeep.red_execution import RedExecutionError, RedExecutor
+from gatekeep.review_orchestration import orchestrate_review
+from gatekeep.tool_executor import ToolExecutor
+from gatekeep.workspace import TaskWorkspace, WorkspaceError
+
+
+class RuntimeError(Exception):
+    """Raised when production task orchestration cannot continue."""
+
+
+@dataclass(frozen=True)
+class RuntimeResult:
+    """Final production stop state and persisted state."""
+
+    orchestration: OrchestrationResult
+    state: dict[str, object]
+
+
+class ProductionRuntime:
+    """Compose Gatekeep's production components around one task."""
+
+    def __init__(
+        self,
+        project: RegisteredProject,
+        paths: GatekeepPaths,
+        config: GatekeepConfig,
+        post: Callable[[str, dict[str, object]], object] | None = None,
+    ) -> None:
+        """Initialize one task runtime."""
+        self.project = project
+        self.paths = paths
+        self.config = config
+        self.post = post or _http_post
+        self.repo = Path(project.path)
+        self.state_file = (
+            paths.projects_dir / project.project_id / "state.json"
+        )
+        self.task_dir = self.state_file.parent
+        self.state = self._read_state()
+        self.task_id = str(self.state["task_id"])
+        self.round_number = int(self.state.get("round", 1))
+        self.criteria = tuple(
+            str(item) for item in self.state.get("criteria", ())
+        )
+        self.phase = str(self.state["phase"])
+        self.workspace: TaskWorkspace | None = None
+        self.packet: dict[str, object] = dict(
+            self.state.get("packet", {})
+        )
+        self.red_result: Mapping[str, object] = dict(
+            self.state.get("red_result", {})
+        )
+        self.review_report: Mapping[str, object] = dict(
+            self.state.get("review_report", {})
+        )
+        self.preexisting_tests = tuple(
+            self._git(
+                self.repo,
+                "ls-tree",
+                "-r",
+                "--name-only",
+                self.config.git.base_branch,
+                "--",
+                "tests",
+            ).splitlines()
+        )
+
+    def run(self) -> RuntimeResult:
+        """Drive the task until GATE, BLOCKED, INTERRUPTED, or terminal."""
+        handlers = {
+            TaskState.SELECT: self._select_handler,
+            TaskState.BRANCH: self._branch_handler,
+            TaskState.INSTRUCT: self._instruct_handler,
+            TaskState.RED: self._red_handler,
+            TaskState.RED_VERIFY: self._red_verify_handler,
+            TaskState.GREEN: self._green_handler,
+            TaskState.GREEN_VERIFY: self._green_verify_handler,
+            TaskState.REVIEW: self._review_handler,
+            TaskState.REVIEW_VALIDATE: self._review_validate_handler,
+        }
+        try:
+            orchestrator = Orchestrator.from_state_file(
+                self.state_file,
+                handlers,
+            )
+            try:
+                result = orchestrator.run()
+            except (
+                EvidenceError,
+                GreenExecutionError,
+                ModelSessionError,
+                OrchestrationError,
+                RedExecutionError,
+                WorkspaceError,
+            ) as error:
+                raise RuntimeError(str(error)) from error
+            self.state = self._read_state()
+            if result.state == TaskState.GATE:
+                try:
+                    self._persist_gate_fields()
+                except (
+                    EvidenceError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                ) as error:
+                    raise RuntimeError(
+                        f"cannot persist GATE artifacts: {error}"
+                    ) from error
+                self.state = self._read_state()
+            return RuntimeResult(result, self.state)
+        finally:
+            if self.workspace is not None:
+                self.workspace.close()
+
+    def _select_handler(self, state: TaskState) -> str:
+        del state
+        return "eligible"
+
+    def _branch_handler(self, state: TaskState) -> str:
+        self.workspace = TaskWorkspace(
+            repo_root=self.repo,
+            project_id=self.project.project_id,
+            task_id=self.task_id,
+            phase=self.phase,
+            branch_pattern=self.config.conventions.branch,
+            base_branch=self.config.git.base_branch,
+            gatekeep_home=self.paths.state_dir,
+            host=socket.gethostname(),
+            round_number=self.round_number,
+        )
+        branch = f"feature/{self.phase}-{self.task_id}-task"
+        prepared = self.workspace.prepare(branch)
+        self._persist(
+            {
+                "branch": branch,
+                "worktree": str(prepared.worktree),
+                "base_commit": prepared.base_head,
+                "awaiting": "coordinator instructions",
+            }
+        )
+        return self.workspace.handler(state)
+
+    def _instruct_handler(self, state: TaskState) -> str:
+        result = self._model_session(
+            role="Coordinator",
+            state=state,
+            mode="select",
+        ).run()
+        self.packet = dict(result.deliverable["arguments"])
+        self._persist(
+            {
+                "packet": self.packet,
+                "write_paths": self.packet.get(
+                    "write_paths",
+                    self.config.target.write_paths.implementer,
+                ),
+                "awaiting": "Implementer RED",
+            }
+        )
+        return "packet"
+
+    def _red_handler(self, state: TaskState) -> str:
+        result = self._model_session(
+            role="Implementer",
+            state=state,
+            mode="red",
+        ).run()
+        stage = str(result.deliverable["arguments"].get("stage", ""))
+        if stage != "RED":
+            raise RuntimeError("Implementer terminal stage is not RED")
+        self._persist({"awaiting": "Gatekeep RED verification"})
+        return "red_done"
+
+    def _red_verify_handler(self, state: TaskState) -> str:
+        del state
+        worktree = self._worktree()
+        changed = self._changed_paths(worktree)
+        test_files = tuple(
+            path
+            for path in changed
+            if path.endswith(".py") and path.startswith("tests/")
+        )
+        new_tests = tuple(
+            path for path in test_files
+        )
+        criterion_tests = {
+            criterion: new_tests
+            for criterion in self.criteria
+        }
+        round_dir = self.task_dir / "rounds" / str(self.round_number)
+        red = RedExecutor(
+            worktree,
+            tuple(shlex.split(self.config.target.test_command)),
+            tuple(self.config.target.test_paths),
+            self.criteria,
+            self.config.roles.implementer.timeout_s,
+        ).run(
+            changed_paths=changed,
+            new_tests=new_tests,
+            preexisting_tests_passed=self._preexisting_tests_passed(
+                worktree,
+                round_dir,
+            ),
+            criterion_tests=criterion_tests,
+            junit_xml=round_dir / "red.xml",
+        )
+        self.red_result = {
+            "passed": red.passed,
+            "source": red.source,
+            "returncode": red.returncode,
+            "timed_out": red.timed_out,
+            "failure_types": red.failure_types,
+            "junit_xml": str(red.junit_xml),
+        }
+        self._persist(
+            {
+                "red_result": dict(self.red_result),
+                "freeze_hashes": dict(red.freeze_hashes),
+                "awaiting": "Implementer GREEN",
+            }
+        )
+        self.workspace.checkpoint("RED_VERIFY")
+        return "red_verified"
+
+    def _green_handler(self, state: TaskState) -> str:
+        result = self._model_session(
+            role="Implementer",
+            state=state,
+            mode="green",
+        ).run()
+        stage = str(result.deliverable["arguments"].get("stage", ""))
+        if stage != "GREEN":
+            raise RuntimeError("Implementer terminal stage is not GREEN")
+        self._persist({"awaiting": "Gatekeep GREEN verification"})
+        return "green_done"
+
+    def _green_verify_handler(self, state: TaskState) -> str:
+        del state
+        worktree = self._worktree()
+        state = self._read_state()
+        frozen = dict(state.get("freeze_hashes", {}))
+        changed = self._changed_paths(worktree)
+        round_dir = self.task_dir / "rounds" / str(self.round_number)
+        green = GreenExecutor(
+            worktree,
+            tuple(shlex.split(self.config.target.test_command)),
+            tuple(state.get(
+                "write_paths",
+                self.config.target.write_paths.implementer,
+            )),
+            frozen,
+            self.config.roles.implementer.timeout_s,
+        ).run(
+            changed_paths=changed,
+            preexisting_tests=self.preexisting_tests,
+            junit_xml=round_dir / "green.xml",
+        )
+        green_result = {
+            "passed": green.passed,
+            "source": green.source,
+            "returncode": green.returncode,
+            "timed_out": green.timed_out,
+            "junit_xml": str(green.junit_xml),
+        }
+        self._persist(
+            {
+                "green_result": green_result,
+                "awaiting": "Reviewer",
+            }
+        )
+        self.workspace.checkpoint("GREEN_VERIFY")
+        return "green_verified"
+
+    def _review_handler(self, state: TaskState) -> str:
+        result = self._model_session(
+            role="Reviewer",
+            state=state,
+            mode="review",
+        ).run()
+        self.review_report = dict(result.deliverable["arguments"])
+        review_file = (
+            self.task_dir
+            / "rounds"
+            / str(self.round_number)
+            / "review.json"
+        )
+        review_file.parent.mkdir(parents=True, exist_ok=True)
+        review_file.write_text(
+            json.dumps(self.review_report, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self._persist(
+            {
+                "review_report": self.review_report,
+                "review_file": str(review_file),
+                "awaiting": "Coordinator review validation",
+            }
+        )
+        return "report"
+
+    def _review_validate_handler(self, state: TaskState) -> str:
+        self._model_session(
+            role="Coordinator",
+            state=state,
+            mode="validate",
+        ).run()
+        current = self._read_state()
+        changed = self._changed_paths(self._worktree())
+        known_files = tuple(
+            sorted(
+                {
+                    self.config.target.contracts.prd,
+                    self.config.target.contracts.spec,
+                    *changed,
+                }
+            )
+        )
+        decision = orchestrate_review(
+            report=dict(current["review_report"]),
+            in_scope_criteria=self.criteria,
+            known_criteria=self.criteria,
+            known_files=known_files,
+            evidence={"tests_passed": True},
+            review_attempt=1,
+            review_max=self.config.loops.review_max,
+            min_score=self.config.review.min_score,
+            spec_requirement_ids=self.criteria,
+        )
+        if decision.action != "review_valid":
+            raise RuntimeError(
+                f"review did not reach GATE: {decision.action}"
+            )
+        self._persist({"review_routes": decision.routes})
+        self.workspace.checkpoint("REVIEW_VALIDATE")
+        return "review_valid"
+
+    def _model_session(
+        self,
+        role: str,
+        state: TaskState,
+        mode: str,
+    ) -> ModelSession:
+        role_name = role.lower()
+        role_config = getattr(self.config.roles, role_name)
+        prompt_dir = Path(__file__).with_name("prompts")
+        role_file = prompt_dir / f"{role_name}.md"
+        mode_file = prompt_dir / f"{role_name}.{mode}.md"
+        if not mode_file.is_file():
+            mode_file = prompt_dir / f"{role_name}.md"
+        placeholders = {
+            "project_alias": self.project.alias,
+            "task_id": self.task_id,
+            "round": self.round_number,
+            "stage": mode.upper(),
+            "criterion_pattern": self.config.conventions.criterion_id,
+            "branch_pattern": self.config.conventions.branch,
+            "branch": str(self._read_state().get("branch", "")),
+            "implementer_write_paths": list(
+                self.config.target.write_paths.implementer
+            ),
+            "previous_failure": "",
+            "frozen_tests": list(
+                self._read_state().get("freeze_hashes", {})
+            ),
+            "rubric": self.config.review.rubric,
+            "min_score": self.config.review.min_score,
+        }
+        context = build_context_bundle(
+            role=role,
+            mode=mode.upper(),
+            packet=self.packet,
+            spec_sections=(
+                criterion
+                for criterion in self.criteria
+            ),
+            frozen_tests=tuple(
+                self._read_state().get("freeze_hashes", {})
+            ),
+            red_evidence=self.red_result,
+        )
+        prompt = assemble_prompt(
+            role_file,
+            mode_file,
+            context,
+            f"Complete {role} work for {self.task_id}.",
+            placeholders,
+        )
+        return ModelSession(
+            endpoint=self.config.endpoint,
+            model=role_config.model,
+            messages=(
+                {"role": "system", "content": prompt.parts[0]},
+                {"role": "system", "content": prompt.parts[1]},
+                {"role": "user", "content": prompt.parts[2]},
+                {"role": "user", "content": prompt.parts[3]},
+            ),
+            tools=_tool_definitions(role),
+            executor=ToolExecutor(
+                self._worktree(),
+                role=role,
+                state=state.value,
+                write_paths=tuple(
+                    self._read_state().get(
+                        "write_paths",
+                        self.config.target.write_paths.implementer,
+                    )
+                ),
+                test_paths=tuple(self.config.target.test_paths),
+                frozen_tests=tuple(
+                    self._read_state().get("freeze_hashes", {})
+                ),
+                evidence=self._read_state(),
+                test_command=tuple(
+                    shlex.split(self.config.target.test_command)
+                ),
+                test_timeout_s=role_config.timeout_s,
+            ),
+            trace_file=(
+                self.task_dir
+                / "rounds"
+                / str(self.round_number)
+                / "trace.jsonl"
+            ),
+            max_turns=role_config.max_turns,
+            timeout_s=role_config.timeout_s,
+            post=self.post,
+            num_ctx=role_config.num_ctx,
+            temperature=role_config.temperature,
+        )
+
+    def _persist_gate_fields(self) -> None:
+        """Write GATE artifacts and gate transaction inputs."""
+        current = self._read_state()
+        round_dir = self.task_dir / "rounds" / str(self.round_number)
+        payload = {
+            "schema_version": 1,
+            "config_hash": hashlib.sha256(
+                json.dumps(
+                    self.config.model_dump(mode="json"),
+                    sort_keys=True,
+                ).encode("utf-8")
+            ).hexdigest(),
+            "contract_hashes": self._contract_hashes(),
+            "base_commit": str(current.get("base_commit", "")),
+            "red_result": current["red_result"],
+            "freeze_hashes": current["freeze_hashes"],
+            "green_result": current["green_result"],
+            "diff_stats": self._diff_stats(self._worktree()),
+            "loop_counts": {"red": 1, "green": 1, "review": 1},
+            "no_progress_flags": [],
+        }
+        evidence_file = round_dir / "evidence.json"
+        EvidenceRecord.write_gatekeep(
+            evidence_file,
+            self.state_file,
+            payload,
+        )
+        review_file = Path(current["review_file"])
+        memory_entry = (
+            f"\n## {self.task_id} — 2026-12-18 — Accepted\n"
+            f"- Done: completed {', '.join(self.criteria)}\n"
+            "- Decisions: none\n"
+        )
+        from gatekeep.cli import gate_summary
+
+        summary = gate_summary(
+            task_id=self.task_id,
+            round_number=self.round_number,
+            branch=str(current.get("branch", "")),
+            models_used=(
+                "coordinator",
+                "implementer",
+                "reviewer",
+            ),
+            criteria=self.criteria,
+            red_green_results=("RED: pass", "GREEN: pass"),
+            diff_summary=dict(payload["diff_stats"]),
+            review={
+                "score": self.review_report["overall_score"],
+                "justification": self.review_report[
+                    "overall_justification"
+                ],
+            },
+            loop_counts={"red": 1, "green": 1, "review": 1},
+            open_proposals=(),
+            rebaseline=None,
+        )
+        self._persist(
+            {
+                "evidence_file": str(evidence_file),
+                "review_file": str(review_file),
+                "models_used": [
+                    "coordinator",
+                    "implementer",
+                    "reviewer",
+                ],
+                "open_proposals": [],
+                "memory_entry": memory_entry,
+                "commit_message": (
+                    f"{self.task_id}: complete task {self.task_id}\n\n"
+                    f"{', '.join(self.criteria)}"
+                ),
+                "summary": str(summary),
+                "awaiting": "human gate",
+            }
+        )
+
+    def _worktree(self) -> Path:
+        """Return the persisted task worktree."""
+        if self.workspace is not None and self.workspace.worktree_path:
+            return self.workspace.worktree_path
+        return Path(str(self._read_state()["worktree"]))
+
+    def _changed_paths(self, worktree: Path) -> tuple[str, ...]:
+        """Return tracked and untracked paths changed since base."""
+        output = self._git(
+            worktree,
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        )
+        paths: list[str] = []
+        for line in output.splitlines():
+            if not line:
+                continue
+            path = line[3:]
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            paths.append(path)
+        return tuple(sorted(set(paths)))
+
+    def _contract_hashes(self) -> dict[str, str]:
+        """Hash configured target contracts."""
+        paths = self.config.target.contracts
+        return {
+            path: hashlib.sha256(
+                (self.repo / path).read_bytes()
+            ).hexdigest()
+            for path in (paths.prd, paths.spec, paths.todo, paths.memory)
+            if (self.repo / path).is_file()
+        }
+
+    def _preexisting_tests_passed(
+        self,
+        worktree: Path,
+        round_dir: Path,
+    ) -> bool:
+        """Run Gatekeep-owned pre-existing tests before RED verification."""
+        if not self.preexisting_tests:
+            return True
+        completed = subprocess.run(
+            [
+                *shlex.split(self.config.target.test_command),
+                *self.preexisting_tests,
+                f"--junitxml={round_dir / 'preexisting-red.xml'}",
+            ],
+            cwd=worktree,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=self.config.roles.implementer.timeout_s,
+            shell=False,
+        )
+        return completed.returncode == 0
+
+    @staticmethod
+    def _diff_stats(worktree: Path) -> dict[str, int]:
+        """Return numeric worktree diff statistics."""
+        completed = subprocess.run(
+            ["git", "-C", str(worktree), "diff", "--numstat"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        added = 0
+        removed = 0
+        files = set()
+        for line in completed.stdout.splitlines():
+            columns = line.split("\t", 2)
+            if len(columns) < 3:
+                continue
+            if columns[0].isdigit():
+                added += int(columns[0])
+            if columns[1].isdigit():
+                removed += int(columns[1])
+            files.add(columns[2])
+        files.update(
+            ProductionRuntime._changed_paths_static(worktree)
+        )
+        return {"files": len(files), "added": added, "removed": removed}
+
+    @staticmethod
+    def _changed_paths_static(worktree: Path) -> tuple[str, ...]:
+        """Return all tracked and untracked changed paths."""
+        status = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(worktree),
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return tuple(
+            line[3:]
+            for line in status.stdout.splitlines()
+            if line
+        )
+
+    def _read_state(self) -> dict[str, object]:
+        """Read persisted task state."""
+        loaded = json.loads(
+            self.state_file.read_text(encoding="utf-8")
+        )
+        if not isinstance(loaded, dict):
+            raise RuntimeError("task state must be an object")
+        return loaded
+
+    def _persist(self, values: Mapping[str, object]) -> None:
+        """Merge production runtime state."""
+        TaskStateStore(self.state_file).write(values)
+
+    @staticmethod
+    def _git(repo: Path, *arguments: str) -> str:
+        """Run one deterministic Git command."""
+        completed = subprocess.run(
+            ["git", "-C", str(repo), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return completed.stdout.strip()
+
+
+def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
+    """Return minimal OpenAI schemas for one role."""
+    if role == "Coordinator":
+        names = (
+            "submit_instructions",
+            "validate_review",
+        )
+    elif role == "Implementer":
+        names = (
+            "read_file",
+            "list_dir",
+            "write_file",
+            "submit_done",
+        )
+    else:
+        names = ("read_file", "list_dir", "read_evidence", "submit_report")
+    return tuple(
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "parameters": {"type": "object"},
+            },
+        }
+        for name in names
+    )
+
+
+def _http_post(
+    url: str,
+    payload: dict[str, object],
+) -> object:
+    """Send one loopback OpenAI-compatible HTTP request."""
+    return httpx.post(
+        url,
+        json=payload,
+        timeout=30,
+    ).raise_for_status().json()

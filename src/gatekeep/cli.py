@@ -21,6 +21,10 @@ from gatekeep.locks import (
     check_active_run_limit,
 )
 from gatekeep.persistence import TaskStateStore
+from gatekeep.runtime import (
+    ProductionRuntime,
+    RuntimeError as ProductionRuntimeError,
+)
 from gatekeep.gate_transaction import (
     GateTransaction,
     GateTransactionError,
@@ -265,6 +269,20 @@ def _run_command(
         _select_next_task(project, repo, paths)
     finally:
         lock.release()
+    user_config, project_config = _project_config_paths(repo)
+    config = load_config(user_config, project_config)
+    result = ProductionRuntime(project, paths, config).run()
+    if result.orchestration.state.value == "GATE":
+        print(
+            result.state.get("summary")
+            or f"{project.alias}: reached GATE for "
+            f"{result.state.get('task_id')}"
+        )
+    else:
+        print(
+            f"{project.alias}: {result.orchestration.state.value}; "
+            f"awaiting={result.state.get('awaiting', '-')}"
+        )
 
 
 def _select_next_task(
@@ -509,6 +527,7 @@ def main(argv: list[str] | None = None) -> None:
         ContractParseError,
         GateSummaryError,
         GateTransactionError,
+        ProductionRuntimeError,
         LockError,
         ProjectRegistryError,
         OSError,

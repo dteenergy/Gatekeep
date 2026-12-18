@@ -8,11 +8,13 @@ to coordinate a Coordinator, Implementer, and Reviewer model while keeping
 verification, Git policy, evidence, permissions, persistence, and the human
 decision in deterministic Gatekeep code.
 
-Gatekeep is currently **pre-alpha**. The project registry, configuration,
-contract parsing, task selection, state persistence, gate checks, trace
-display, review validation, and several verification helpers are implemented.
-The complete autonomous model orchestration and full accept/reject, recovery,
-proposal, and test-execution workflows are not yet connected end to end.
+Gatekeep is currently **pre-alpha**. The normal three-role workflow is
+connected: Gatekeep can select a task, create a worktree, run Coordinator and
+Implementer model sessions, perform authoritative RED and GREEN pytest runs,
+run the Reviewer and independent review validation, and stop at the human
+gate. Accept/reject then execute journaled Git transactions. Recovery,
+proposal, and some rework/rebaseline commands are not yet fully exposed through
+the CLI.
 
 ## 2. Requirements
 
@@ -272,10 +274,11 @@ Select the next eligible TODO task:
 gatekeep run my-app
 ```
 
-In the current pre-alpha implementation, `run` performs contract parsing and
-task selection, checks the active-run limit, and persists a `SELECT` state. It
-does not yet continue automatically into branch creation and model
-orchestration.
+`run` parses the contracts, checks active-run capacity, creates a task branch
+and worktree, invokes the configured Coordinator, Implementer, and Reviewer,
+executes Gatekeep-owned RED and GREEN pytest runs, validates the review, and
+stops at `GATE`, `BLOCKED`, `INTERRUPTED`, or a terminal state. A successful
+normal run prints the persisted gate summary.
 
 Inspect a project:
 
@@ -287,7 +290,7 @@ gatekeep status --all
 Example state:
 
 ```text
-my-app: SELECT; task=T001; awaiting=branch creation
+my-app: GATE; task=T001; awaiting=human gate
 ```
 
 Display persisted state:
@@ -314,9 +317,10 @@ Reject:
 gatekeep reject my-app --note "AC-1 lacks an empty-input test"
 ```
 
-A rejection note is required. In the current implementation these commands
-record the gate decision and transition state; the complete TODO/MEMORY/Git
-merge sequence is not yet orchestrated by the CLI.
+A rejection note is required. Acceptance writes the decision artifact, ticks
+TODO, appends MEMORY, commits the round, and fast-forward merges into the base
+branch. Rejection commits the note, audit artifacts, and next-round
+instructions on the task branch without merging.
 
 ## 9. Trace and Diagnostics
 
@@ -429,7 +433,7 @@ git add .
 git commit -m "initial contracts"
 ```
 
-Register and run it:
+Register it:
 
 ```bash
 gatekeep \
@@ -437,6 +441,12 @@ gatekeep \
   project add /tmp/gatekeep-smoke \
   --alias smoke
 
+```
+
+Before `run`, configure `endpoint` to an OpenAI-compatible loopback service
+that serves the Coordinator, Implementer, and Reviewer models. Then run:
+
+```bash
 gatekeep \
   --gatekeep-home /tmp/gatekeep-state \
   run smoke
@@ -446,14 +456,15 @@ gatekeep \
   status smoke
 ```
 
-Expected status:
+With a passing scripted/model-driven round, expected status is:
 
 ```text
-smoke: SELECT; task=T001; awaiting=branch creation
+smoke: GATE; task=T001; awaiting=human gate
 ```
 
 This verifies the installed CLI, Git fingerprinting, registry, contracts,
-configuration, task selection, state directory, and status display.
+configuration, task workspace, all three model roles, authoritative RED/GREEN
+runs, review validation, persisted state, and gate display.
 
 ## 13. Troubleshooting
 

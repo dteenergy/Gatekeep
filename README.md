@@ -4,7 +4,7 @@
 
 Gatekeep is a per-user Python CLI for enforcing a spec-driven RED → GREEN → review workflow across target repositories. Its intended production architecture uses three local-model roles—a Coordinator, Implementer, and Reviewer—while deterministic Gatekeep code owns verification, permissions, state, evidence, git policy, and the human gate.
 
-> **Status: pre-alpha.** The contract parsers, policy/invariant helpers, persistence primitives, local model client, agent runner, project registry, and core project/config CLI are implemented and tested. The complete autonomous model orchestration and all documented recovery/gate commands are not yet connected end to end.
+> **Status: pre-alpha.** The normal three-role Coordinator → Implementer → Reviewer path is connected: `run` creates the task workspace, executes RED/GREEN through Gatekeep-owned tests, reviews the result, and stops at the human gate. Accept/reject perform real journaled Git transactions. Resume, proposal, and some rework/rebaseline CLI entry points remain incomplete.
 
 ## Source of truth
 
@@ -70,15 +70,15 @@ Implemented and covered by tests:
 - Review schema/verdict validation, independent reference checks, and trusted configured `min_score`.
 - OpenAI-compatible local model requests, retry handling, prompt context guards, bounded tool loops, and JSONL traces.
 - Project registration, unique aliases, fingerprint-based relinking, per-project state, and active-run limits.
-- CLI commands for project management, configuration validation, task selection, status, gate decisions, and trace display.
+- A production orchestrator that drives all three model roles through RED, GREEN, review, and GATE.
+- Gatekeep-owned pytest execution with JUnit, frozen-test hashes, scope checks, and authoritative evidence.
+- Persisted gate summaries and real accept/reject Git transactions.
 
-Not yet connected end to end:
+Still incomplete:
 
-- Automatic branch creation and model orchestration after task selection.
-- Gatekeep-owned pytest execution from the CLI.
-- Full accept/reject git and audit sequences.
 - Resume, rewind, restart, abandon, and proposal CLI workflows.
-- Persistent prompt files and a complete real-model smoke run through the CLI.
+- Automatic progression for every review-failure/rebaseline branch.
+- Broader interruption handling in the user-facing CLI.
 
 The individual domain modules for several of these features exist; `TODO.md` records their task-level implementation status, while this section describes the currently usable CLI.
 
@@ -111,7 +111,7 @@ Gatekeep stores state under `<install_dir>/state` by default. Set `GATEKEEP_HOME
 ./gatekeep project remove app
 
 ./gatekeep config validate --user config.yaml
-./gatekeep run app                    # select the next eligible TODO task
+./gatekeep run app                    # orchestrate the next task through GATE
 ./gatekeep status app
 ./gatekeep status --all
 ./gatekeep show app

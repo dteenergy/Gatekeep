@@ -175,6 +175,13 @@ class TaskWorkspace:
             self._lock.release()
             self._lock = None
 
+    @property
+    def worktree_path(self) -> Path | None:
+        """Return the prepared task worktree, if one exists."""
+        if self._prepared is None:
+            return None
+        return self._prepared.worktree
+
     def handler(self, state: TaskState) -> str:
         """Execute the BRANCH orchestrator state."""
         if state != TaskState.BRANCH:

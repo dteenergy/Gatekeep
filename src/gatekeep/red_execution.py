@@ -182,13 +182,11 @@ def _parse_junit(
             collected = False
             continue
         case_id = _case_id(parent)
-        if case_id not in new_tests and not any(
-            case_id.endswith(test) for test in new_tests
-        ):
+        if not any(_test_case_matches(case_id, test) for test in new_tests):
             continue
         failure_types[next(
             test for test in new_tests
-            if case_id == test or case_id.endswith(test)
+            if _test_case_matches(case_id, test)
         )] = _failure_type(node)
 
     for test in new_tests:
@@ -212,7 +210,10 @@ def _find_case(
     """Find a JUnit case by exact or suffix identity."""
     if test in cases:
         return cases[test]
-    matches = [case for key, case in cases.items() if key.endswith(test)]
+    matches = [
+        case for key, case in cases.items()
+        if _test_case_matches(key, test)
+    ]
     return matches[0] if matches else None
 
 
@@ -225,6 +226,17 @@ def _parent_case(
         if node in tuple(candidate):
             return candidate
     return None
+
+
+def _test_case_matches(case_id: str, test: str) -> bool:
+    """Match a JUnit case against a file or node pytest identifier."""
+    if case_id == test or case_id.endswith(test):
+        return True
+    case_file = case_id.split("::", 1)[0]
+    test_file, separator, test_node = test.partition("::")
+    if Path(case_file).name != Path(test_file).name:
+        return False
+    return not separator or case_id.endswith(f"::{test_node}")
 
 
 def _failure_type(node: ElementTree.Element) -> str:

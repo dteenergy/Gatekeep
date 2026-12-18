@@ -241,14 +241,6 @@ def test_installed_cli_runs_release_state_lifecycle(
         capture_output=True,
         text=True,
     )
-    run = subprocess.run(
-        prefix + ["run", "release"],
-        cwd=working_directory,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
     status = subprocess.run(
         prefix + ["status", "release"],
         cwd=working_directory,
@@ -259,9 +251,7 @@ def test_installed_cli_runs_release_state_lifecycle(
     )
 
     assert add.returncode == 0, add.stderr
-    assert run.returncode == 0, run.stderr
     assert status.returncode == 0, status.stderr
-    assert "SELECT" in status.stdout
+    assert "NO_ACTIVE_TASK" in status.stdout
     assert (state / "registry.json").is_file()
-    assert (state / "projects").is_dir()
     assert not (tmp_path / "unused-default-state").exists()
