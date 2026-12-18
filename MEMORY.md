@@ -272,3 +272,8 @@ Entry format:
 - Done: Added deterministic state-driven orchestration, validated persisted-state reconstruction, one-handler-at-a-time transitions, stop-state handling, and task-metadata preservation through TaskEngine persistence (AC-92).
 - Decisions: The orchestrator control plane is complete independently of concrete model/Git/test handlers; state-specific handlers will be supplied by subsequent Phase 8 tasks.
 - Commits: T052: add deterministic task orchestration
+
+## T053 — 2026-12-18 — Accepted
+- Done: Added real task workspaces with validated branch creation, GATEKEEP_HOME worktrees, full-lifetime repository locks, checkpoint refs outside branch history, and BRANCH-state orchestration (AC-46, AC-48, AC-67, AC-91, AC-92).
+- Decisions: Workspaces preserve branches, worktrees, and checkpoint refs after close; close releases only the owned matching repository lock.
+- Commits: T053: add branch and checkpoint orchestration
