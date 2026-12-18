@@ -21,6 +21,10 @@ from gatekeep.locks import (
     check_active_run_limit,
 )
 from gatekeep.persistence import TaskStateStore
+from gatekeep.gate_transaction import (
+    GateTransaction,
+    GateTransactionError,
+)
 from gatekeep.state_validation import (
     StateValidationError,
     validate_persisted_path,
@@ -425,21 +429,71 @@ def _dispatch(
             raise GateSummaryError("no trace for this task")
         print(trace_file.read_text(encoding="utf-8"), end="")
     elif arguments.command == "accept":
-        decision = accept_round(project.alias, str(state.get("state")))
-        TaskStateStore(state_file).write(
-            {"state": "ACCEPTING", "decision": decision}
+        accept_round(project.alias, str(state.get("state")))
+        result = _gate_transaction(
+            project,
+            state_file,
+            state,
+        ).accept(
+            "GATE",
+            str(state.get("memory_entry", "")),
+            str(state.get("commit_message", "")),
         )
-        print(f"accept recorded for {project.alias}")
+        print(f"accepted {project.alias}: {result.state}")
     elif arguments.command == "reject":
         decision = reject_round(
             project.alias,
             str(state.get("state")),
             arguments.note,
         )
-        TaskStateStore(state_file).write(
-            {"state": "REJECTING", "decision": decision}
+        result = _gate_transaction(
+            project,
+            state_file,
+            state,
+        ).reject(
+            "GATE",
+            str(decision["note"]),
+            str(state.get("commit_message", "")),
+            str(state.get("next_instructions", "")),
         )
-        print(f"rejection recorded for {project.alias}")
+        print(f"rejected {project.alias}: {result.state}")
+
+
+def _gate_transaction(
+    project: RegisteredProject,
+    state_file: Path,
+    state: dict[str, object],
+) -> GateTransaction:
+    """Construct a complete gate transaction from persisted GATE state."""
+    repo = Path(project.path)
+    user_config, project_config = _project_config_paths(repo)
+    config = load_config(user_config, project_config)
+    required = (
+        "task_id",
+        "criteria",
+        "round",
+        "branch",
+        "commit_message",
+    )
+    missing = [name for name in required if not state.get(name)]
+    if missing:
+        raise GateSummaryError(
+            f"GATE state lacks transaction field: {missing[0]}"
+        )
+    return GateTransaction(
+        repo=repo,
+        worktree=Path(str(state.get("worktree", project.path))),
+        state_file=state_file,
+        journal_file=state_file.parent / "events.jsonl",
+        task_id=str(state["task_id"]),
+        criterion_ids=tuple(str(item) for item in state["criteria"]),
+        round_number=int(state["round"]),
+        branch=str(state["branch"]),
+        base_branch=config.git.base_branch,
+        audit_dir=config.git.audit_dir,
+        todo_path=config.target.contracts.todo,
+        memory_path=config.target.contracts.memory,
+    )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -454,6 +508,7 @@ def main(argv: list[str] | None = None) -> None:
         ConfigError,
         ContractParseError,
         GateSummaryError,
+        GateTransactionError,
         LockError,
         ProjectRegistryError,
         OSError,

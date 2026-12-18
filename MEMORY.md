@@ -292,3 +292,8 @@ Entry format:
 - Done: Added production review orchestration with independent validation, trusted score thresholds, bounded retries, deterministic RED/GREEN/BLOCKED routing, mixed-route blocking, and spec-gap isolation (AC-43, AC-44, AC-45, AC-96).
 - Decisions: Conflicting RED and GREEN findings route to human review rather than choosing an implementation stage arbitrarily.
 - Commits: T056: add production review orchestration
+
+## T057 — 2026-12-18 — Accepted
+- Done: Added persisted-artifact gate summaries and journaled accept/reject transactions with real TODO/MEMORY/audit mutations, validated commits, fast-forward merge, replay safety, and CLI execution (AC-52, AC-53, AC-57, AC-58, AC-81, AC-82, AC-83, AC-97).
+- Decisions: Replayed accepted transactions inspect persisted final state and completed steps without repeating external side effects; reject next instructions are committed in a separate decision transaction commit.
+- Commits: T057: add production gate transactions
