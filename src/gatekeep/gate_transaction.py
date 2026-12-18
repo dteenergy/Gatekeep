@@ -79,7 +79,8 @@ class GateTransaction:
                 commit=str(persisted.get("commit", "")),
                 merged=True,
             )
-        self._require_gate(state)
+        if state not in {"GATE", "ACCEPTING"}:
+            self._require_gate(state)
         completed: list[str] = list(
             str(step)
             for step in persisted.get("completed_steps", ())
@@ -122,7 +123,11 @@ class GateTransaction:
             self._journal(completed, "append_memory")
 
         if "commit" not in completed:
-            commit_id = self._commit(commit_message, "ACCEPTING")
+            staged_or_dirty = self._git("status", "--porcelain")
+            if not staged_or_dirty and state == "ACCEPTING":
+                commit_id = self._git("rev-parse", "HEAD")
+            else:
+                commit_id = self._commit(commit_message, "ACCEPTING")
             completed.append("commit")
             self._journal(
                 completed,
