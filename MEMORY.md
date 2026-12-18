@@ -302,3 +302,8 @@ Entry format:
 - Done: Added production recovery planning, persisted-step reconstruction, ordered fingerprint/branch/dirty/contract checks, journaled overrides, and idempotent ACCEPTING gate continuation without duplicate external effects (AC-70, AC-71, AC-72, AC-73, AC-74, AC-98).
 - Decisions: Recovery trusts validated persisted completed steps and reuses a clean existing commit when resuming after TODO/MEMORY work has already been committed.
 - Commits: T058: add production crash recovery
+
+## T059 — 2026-12-18 — Accepted
+- Done: Added production proposal status handling, human-authored contract commits, contract/TODO diffs, impact validation, selective test unfreeze, rebaseline restart state, and SUPERSEDED handling (AC-16, AC-59 to AC-65, AC-96 to AC-98).
+- Decisions: Rebaseline artifacts remain separate from the human contract commit and are persisted for the final gate; only affected frozen-test criteria are released.
+- Commits: T059: add proposal and rebaseline orchestration

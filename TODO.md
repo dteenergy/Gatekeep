@@ -88,5 +88,5 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T056 Reviewer and Coordinator review-routing orchestration — AC-96 — depends: T020, T051, T055
 - [x] T057 Gate summary and accept/reject transaction — AC-97 — depends: T024, T025, T026, T044, T056
 - [x] T058 Production resume, overrides, and crash recovery — AC-98 — depends: T030, T031, T034, T057
-- [ ] T059 Proposal and rebaseline orchestration — AC-96, AC-97, AC-98 — depends: T021, T032, T033, T058
+- [x] T059 Proposal and rebaseline orchestration — AC-96, AC-97, AC-98 — depends: T021, T032, T033, T058
 - [ ] T060 Three-role end-to-end integration test — AC-99 — depends: T053, T055, T056, T057, T058, T059
