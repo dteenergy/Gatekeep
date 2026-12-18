@@ -62,6 +62,14 @@ class ToolRegistry:
         "merge": frozenset({"ACCEPTING"}),
     }
 
+    TERMINAL_TOOLS = frozenset({
+        "submit_instructions",
+        "submit_done",
+        "submit_report",
+        "submit_impact_report",
+        "validate_review",
+    })
+
     def tool_names(self) -> frozenset[str]:
         """Return every registered tool name."""
         names: set[str] = set()

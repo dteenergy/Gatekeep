@@ -257,3 +257,8 @@ Entry format:
 - Done: Added clean-wheel release acceptance for installed CLI state lifecycle, isolated GATEKEEP_HOME, localhost structured OpenAI tool calls, terminal-tool execution, and tracing (AC-1, AC-2, AC-18 to AC-23, AC-68 to AC-74, AC-89 to AC-91).
 - Decisions: OpenAI responses may terminate with either text content or valid structured function tool calls; malformed calls are ignored by the client and never become deliverables.
 - Commits: T049: add clean-wheel release acceptance
+
+## T050 — 2026-12-18 — Accepted
+- Done: Added the production permission-checked tool executor with repository-safe reads/listing, RED/GREEN write scope, frozen and contract write protection, informational test execution, evidence, terminal handoff, and deterministic specialized handlers (AC-94).
+- Decisions: The executor validates role/state permissions itself and dispatches no arbitrary shell; later orchestrator tasks will provide state-specific Git, proposal, and gate handlers.
+- Commits: T050: add production tool executor

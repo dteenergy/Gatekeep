@@ -1,0 +1,257 @@
+"""Production execution of permission-checked model tools."""
+
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path
+import subprocess
+from typing import Callable, Mapping
+
+from gatekeep.safety import PathSafetyError, reject_contract_write, resolve_repo_path
+from gatekeep.tools import ToolPermissionError, ToolRegistry
+
+
+class ToolExecutionError(Exception):
+    """Raised when a permitted tool cannot be executed safely."""
+
+
+@dataclass(frozen=True)
+class ToolExecutionResult:
+    """Structured result returned to a model tool caller."""
+
+    ok: bool
+    result: object
+    informational: bool = False
+    terminal: bool = False
+
+
+class ToolExecutor:
+    """Execute the permission-checked tool set in one target repository."""
+
+    def __init__(
+        self,
+        repo_root: Path,
+        role: str,
+        state: str,
+        write_paths: tuple[str, ...],
+        test_paths: tuple[str, ...],
+        frozen_tests: tuple[str, ...] = (),
+        evidence: Mapping[str, object] | None = None,
+        test_command: tuple[str, ...] = (),
+        test_timeout_s: int = 600,
+        handlers: Mapping[
+            str,
+            Callable[[Mapping[str, object]], object],
+        ] | None = None,
+    ) -> None:
+        """Initialize one bounded tool execution context."""
+        self.repo_root = Path(repo_root)
+        self.role = role
+        self.state = state
+        self.write_paths = tuple(write_paths)
+        self.test_paths = tuple(test_paths)
+        self.frozen_tests = tuple(frozen_tests)
+        self.evidence = dict(evidence or {})
+        self.test_command = tuple(test_command)
+        self.test_timeout_s = test_timeout_s
+        self.handlers = dict(handlers or {})
+
+    def execute(
+        self,
+        tool_name: str,
+        arguments: Mapping[str, object],
+    ) -> ToolExecutionResult:
+        """Execute one permitted model tool."""
+        try:
+            ToolRegistry().execute(self.role, self.state, tool_name)
+        except ToolPermissionError as error:
+            raise ToolExecutionError(str(error)) from error
+
+        if tool_name == "read_file":
+            return self._read_file(arguments)
+        if tool_name == "list_dir":
+            return self._list_dir(arguments)
+        if tool_name == "write_file":
+            return self._write_file(arguments)
+        if tool_name == "run_tests":
+            return self._run_tests(arguments)
+        if tool_name == "read_evidence":
+            return ToolExecutionResult(ok=True, result=dict(self.evidence))
+        if tool_name in ToolRegistry.TERMINAL_TOOLS:
+            return ToolExecutionResult(
+                ok=True,
+                result=dict(arguments),
+                terminal=True,
+            )
+        handler = self.handlers.get(tool_name)
+        if handler is None:
+            raise ToolExecutionError(
+                f"tool has no deterministic handler: {tool_name}"
+            )
+        try:
+            result = handler(dict(arguments))
+        except ToolExecutionError:
+            raise
+        except (KeyError, TypeError, ValueError, OSError) as error:
+            raise ToolExecutionError(
+                f"tool handler failed for {tool_name}: {error}"
+            ) from error
+        return ToolExecutionResult(ok=True, result=result)
+
+    def _path_argument(self, arguments: Mapping[str, object]) -> tuple[str, Path]:
+        """Validate and resolve a required path argument."""
+        path = arguments.get("path")
+        if not isinstance(path, str) or not path:
+            raise ToolExecutionError("path argument must be a non-empty string")
+        try:
+            return path, resolve_repo_path(self.repo_root, path)
+        except PathSafetyError as error:
+            raise ToolExecutionError(str(error)) from error
+
+    def _read_file(
+        self,
+        arguments: Mapping[str, object],
+    ) -> ToolExecutionResult:
+        """Read one regular file inside the repository."""
+        _, resolved = self._path_argument(arguments)
+        if not resolved.is_file():
+            raise ToolExecutionError(f"path is not a file: {resolved}")
+        try:
+            content = resolved.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise ToolExecutionError(
+                f"cannot read path {resolved}: {error}"
+            ) from error
+        return ToolExecutionResult(ok=True, result=content)
+
+    def _list_dir(
+        self,
+        arguments: Mapping[str, object],
+    ) -> ToolExecutionResult:
+        """List sorted entries in one repository directory."""
+        _, resolved = self._path_argument(arguments)
+        if not resolved.is_dir():
+            raise ToolExecutionError(f"path is not a directory: {resolved}")
+        try:
+            entries = tuple(
+                sorted(entry.name for entry in resolved.iterdir())
+            )
+        except OSError as error:
+            raise ToolExecutionError(
+                f"cannot list path {resolved}: {error}"
+            ) from error
+        return ToolExecutionResult(ok=True, result=entries)
+
+    def _write_file(
+        self,
+        arguments: Mapping[str, object],
+    ) -> ToolExecutionResult:
+        """Write one permitted file without escaping repository scope."""
+        relative, resolved = self._path_argument(arguments)
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise ToolExecutionError("content argument must be a string")
+        try:
+            reject_contract_write(self.repo_root, relative)
+        except PathSafetyError as error:
+            raise ToolExecutionError(str(error)) from error
+        if Path(relative).name in {"TODO.md", "MEMORY.md"}:
+            raise ToolExecutionError(
+                f"contract write protection rejects {Path(relative).name}"
+            )
+
+        normalized = relative.replace("\\", "/")
+        if self.state == "RED":
+            if not _matches_any(normalized, self.test_paths):
+                raise ToolExecutionError(
+                    f"path is outside RED test_paths: {relative}"
+                )
+        elif self.state == "GREEN":
+            if normalized in self.frozen_tests:
+                raise ToolExecutionError(
+                    f"path is a frozen test: {relative}"
+                )
+            if not _matches_any(normalized, self.write_paths):
+                raise ToolExecutionError(
+                    f"path is outside GREEN write_paths: {relative}"
+                )
+        else:
+            raise ToolExecutionError(
+                f"write_file is not permitted in state {self.state}"
+            )
+
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            resolved.write_text(content, encoding="utf-8")
+        except OSError as error:
+            raise ToolExecutionError(
+                f"cannot write path {resolved}: {error}"
+            ) from error
+        return ToolExecutionResult(ok=True, result={"path": relative})
+
+    def _run_tests(
+        self,
+        arguments: Mapping[str, object],
+    ) -> ToolExecutionResult:
+        """Run configured tests as informational model evidence only."""
+        if not self.test_command:
+            raise ToolExecutionError("test_command is not configured")
+        selection = arguments.get("selection")
+        if selection is None:
+            selection_args: tuple[str, ...] = ()
+        elif isinstance(selection, str):
+            selection_args = (selection,)
+        elif isinstance(selection, list) and all(
+            isinstance(item, str) for item in selection
+        ):
+            selection_args = tuple(selection)
+        else:
+            raise ToolExecutionError(
+                "selection must be a string or list of strings"
+            )
+        for selected in selection_args:
+            try:
+                resolve_repo_path(self.repo_root, selected)
+            except PathSafetyError as error:
+                raise ToolExecutionError(str(error)) from error
+
+        try:
+            completed = subprocess.run(
+                [*self.test_command, *selection_args],
+                cwd=self.repo_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=self.test_timeout_s,
+                shell=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ToolExecutionError(
+                f"informational test run timed out after "
+                f"{self.test_timeout_s} seconds"
+            ) from error
+        except OSError as error:
+            raise ToolExecutionError(
+                f"cannot run test command: {error}"
+            ) from error
+        return ToolExecutionResult(
+            ok=completed.returncode == 0,
+            result={
+                "returncode": completed.returncode,
+                "stdout": completed.stdout,
+                "stderr": completed.stderr,
+            },
+            informational=True,
+        )
+
+
+def _matches_any(path: str, patterns: tuple[str, ...]) -> bool:
+    """Return whether a repo-relative path matches any configured glob."""
+    for pattern in patterns:
+        normalized = pattern.replace("\\", "/").rstrip("/")
+        if normalized.endswith("/**"):
+            prefix = normalized[:-3]
+            if path == prefix or path.startswith(f"{prefix}/"):
+                return True
+        elif fnmatch(path, normalized):
+            return True
+    return False
