@@ -83,7 +83,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T051 Model session request/tool-result loop — AC-93 — depends: T035, T037, T038, T050
 - [x] T052 Deterministic task orchestrator and state handlers — AC-92 — depends: T010, T027, T039, T051
 - [x] T053 Branch, worktree, lock, and checkpoint orchestration — AC-92 — depends: T022, T028, T029, T052
-- [ ] T054 Gatekeep-owned RED execution and evidence — AC-95 — depends: T016, T017, T019, T052
+- [x] T054 Gatekeep-owned RED execution and evidence — AC-95 — depends: T016, T017, T019, T052
 - [ ] T055 GREEN verification and review evidence — AC-95 — depends: T018, T019, T054
 - [ ] T056 Reviewer and Coordinator review-routing orchestration — AC-96 — depends: T020, T051, T055
 - [ ] T057 Gate summary and accept/reject transaction — AC-97 — depends: T024, T025, T026, T044, T056

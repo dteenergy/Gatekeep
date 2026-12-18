@@ -277,3 +277,8 @@ Entry format:
 - Done: Added real task workspaces with validated branch creation, GATEKEEP_HOME worktrees, full-lifetime repository locks, checkpoint refs outside branch history, and BRANCH-state orchestration (AC-46, AC-48, AC-67, AC-91, AC-92).
 - Decisions: Workspaces preserve branches, worktrees, and checkpoint refs after close; close releases only the owned matching repository lock.
 - Commits: T053: add branch and checkpoint orchestration
+
+## T054 — 2026-12-18 — Accepted
+- Done: Added Gatekeep-owned RED pytest execution with JUnit, timeout enforcement, failure classification, scope and criterion verification, touched-test freeze hashes, and authoritative state-linked evidence support (AC-36, AC-37, AC-38, AC-40, AC-95).
+- Decisions: RED evidence is created only by the production executor and all test-file hashes are calculated from the task worktree.
+- Commits: T054: add Gatekeep-owned RED execution
