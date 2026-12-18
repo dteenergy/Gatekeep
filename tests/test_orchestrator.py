@@ -1,0 +1,185 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from gatekeep.engine import EngineError, TaskState
+from gatekeep.orchestrator import (
+    OrchestrationError,
+    Orchestrator,
+)
+
+
+ACTIONS = {
+    TaskState.SELECT: "eligible",
+    TaskState.BRANCH: "branch",
+    TaskState.INSTRUCT: "packet",
+    TaskState.RED: "red_done",
+    TaskState.RED_VERIFY: "red_verified",
+    TaskState.GREEN: "green_done",
+    TaskState.GREEN_VERIFY: "green_verified",
+    TaskState.REVIEW: "report",
+    TaskState.REVIEW_VALIDATE: "review_valid",
+}
+
+
+@pytest.mark.criterion("AC-92")
+def test_orchestrator_runs_each_handler_and_stops_at_gate(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    observed: list[TaskState] = []
+
+    def handler(state: TaskState) -> str:
+        observed.append(state)
+        if state is not TaskState.SELECT:
+            persisted = json.loads(state_file.read_text(encoding="utf-8"))
+            assert persisted["state"] == state.value
+        return ACTIONS[state]
+
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.SELECT,
+        handlers={state: handler for state in ACTIONS},
+    )
+
+    result = orchestrator.run()
+
+    assert result.state == TaskState.GATE
+    assert result.steps == tuple(ACTIONS)
+    assert observed == list(ACTIONS)
+    assert json.loads(state_file.read_text(encoding="utf-8"))[
+        "state"
+    ] == "GATE"
+
+
+@pytest.mark.criterion("AC-92")
+def test_orchestrator_preserves_persisted_task_metadata(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "SELECT",
+                "task_id": "T052",
+                "round": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.SELECT,
+        handlers={
+            TaskState.SELECT: lambda state: "eligible",
+        },
+        stop_states=frozenset({TaskState.BRANCH}),
+    )
+
+    result = orchestrator.run()
+    persisted = json.loads(state_file.read_text(encoding="utf-8"))
+
+    assert result.state == TaskState.BRANCH
+    assert persisted == {
+        "schema_version": 1,
+        "state": "BRANCH",
+        "task_id": "T052",
+        "round": 1,
+    }
+
+
+@pytest.mark.criterion("AC-92")
+def test_orchestrator_reconstructs_validated_state(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "RED_VERIFY",
+                "task_id": "T052",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    orchestrator = Orchestrator.from_state_file(
+        state_file,
+        handlers={
+            TaskState.RED_VERIFY: lambda state: "red_verified",
+        },
+        stop_states=frozenset({TaskState.GREEN}),
+    )
+    result = orchestrator.run()
+
+    assert result.state == TaskState.GREEN
+    assert result.steps == (TaskState.RED_VERIFY,)
+
+
+@pytest.mark.criterion("AC-92")
+def test_missing_handler_stops_without_transition(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.GREEN,
+        handlers={},
+    )
+
+    with pytest.raises(OrchestrationError, match="GREEN"):
+        orchestrator.run()
+
+    assert orchestrator.engine.state == TaskState.GREEN
+    assert not state_file.exists()
+
+
+@pytest.mark.criterion("AC-92")
+def test_invalid_handler_action_does_not_persist_transition(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.RED,
+        handlers={TaskState.RED: lambda state: "green_done"},
+    )
+
+    with pytest.raises(EngineError, match="invalid state transition"):
+        orchestrator.run()
+
+    assert orchestrator.engine.state == TaskState.RED
+    assert not state_file.exists()
+
+
+@pytest.mark.criterion("AC-92")
+@pytest.mark.parametrize(
+    "state",
+    [
+        TaskState.GATE,
+        TaskState.BLOCKED,
+        TaskState.INTERRUPTED,
+        TaskState.ACCEPTED,
+        TaskState.ABANDONED,
+        TaskState.SUPERSEDED,
+    ],
+)
+def test_orchestrator_does_not_run_stop_states(
+    tmp_path: Path,
+    state: TaskState,
+) -> None:
+    invoked = False
+
+    def handler(current: TaskState) -> str:
+        nonlocal invoked
+        invoked = True
+        return "invalid"
+
+    result = Orchestrator(
+        state_file=tmp_path / "state.json",
+        initial_state=state,
+        handlers={state: handler},
+    ).run()
+
+    assert result.state == state
+    assert result.steps == ()
+    assert invoked is False
