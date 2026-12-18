@@ -282,3 +282,8 @@ Entry format:
 - Done: Added Gatekeep-owned RED pytest execution with JUnit, timeout enforcement, failure classification, scope and criterion verification, touched-test freeze hashes, and authoritative state-linked evidence support (AC-36, AC-37, AC-38, AC-40, AC-95).
 - Decisions: RED evidence is created only by the production executor and all test-file hashes are calculated from the task worktree.
 - Commits: T054: add Gatekeep-owned RED execution
+
+## T055 — 2026-12-18 — Accepted
+- Done: Added Gatekeep-owned GREEN pytest execution with JUnit, timeout enforcement, frozen-hash validation, scope checks, removed/skipped pre-existing test rejection, and authoritative evidence support (AC-39, AC-40, AC-95).
+- Decisions: GREEN refuses missing frozen or pre-existing tests before considering the suite successful and treats only Gatekeep-owned passing runs as verdict evidence.
+- Commits: T055: add Gatekeep-owned GREEN execution
