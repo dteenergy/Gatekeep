@@ -304,6 +304,20 @@ def _run_command(
         paths.registry_file,
     )
     repo = Path(project.path)
+    state_file = _state_file(paths, project)
+    if state_file.is_file():
+        state = _read_state(state_file)
+        if state.get("state") not in {
+            "ACCEPTED",
+            "SUPERSEDED",
+            "ABANDONED",
+        }:
+            user_config, project_config = _project_config_paths(repo)
+            config = load_config(user_config, project_config)
+            result = ProductionRuntime(project, paths, config).run()
+            _print_runtime_result(project, result)
+            return
+
     lock = acquire_lock_file(repo, socket.gethostname())
     try:
         _select_next_task(project, repo, paths)
@@ -312,6 +326,14 @@ def _run_command(
     user_config, project_config = _project_config_paths(repo)
     config = load_config(user_config, project_config)
     result = ProductionRuntime(project, paths, config).run()
+    _print_runtime_result(project, result)
+
+
+def _print_runtime_result(
+    project: RegisteredProject,
+    result: object,
+) -> None:
+    """Print the production runtime stop state or gate summary."""
     if result.orchestration.state.value == "GATE":
         print(
             result.state.get("summary")

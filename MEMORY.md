@@ -332,3 +332,8 @@ Entry format:
 - Done: Added production SIGINT interruption persistence, checkpoint/current-step capture, partial-output discard metadata, lock release, signal restoration, and interruption reconstruction across all runtime states (AC-68, AC-71, AC-74, AC-103).
 - Decisions: The first and second SIGINT both request exit 130 in the testable controller; the first performs persisted interruption and cleanup, while the second avoids duplicating cleanup.
 - Commits: T064: add production interruption recovery
+
+## T065 — 2026-12-21 — Accepted
+- Done: Added the PRD-complete production acceptance matrix and fixed `run` to resume persisted active tasks before fresh selection, closing the Phase 9 normal/recovery/command/interrupt acceptance surface (AC-104).
+- Decisions: An existing nonterminal state belongs to the same project run and bypasses fresh task selection and per-user active-run refusal; terminal projects may start a new task.
+- Commits: T065: complete PRD acceptance matrix
