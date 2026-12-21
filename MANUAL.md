@@ -8,13 +8,14 @@ to coordinate a Coordinator, Implementer, and Reviewer model while keeping
 verification, Git policy, evidence, permissions, persistence, and the human
 decision in deterministic Gatekeep code.
 
-Gatekeep is currently **pre-alpha**. The normal three-role workflow is
-connected: Gatekeep can select a task, create a worktree, run Coordinator and
-Implementer model sessions, perform authoritative RED and GREEN pytest runs,
-run the Reviewer and independent review validation, and stop at the human
-gate. Accept/reject then execute journaled Git transactions. Recovery,
-proposal, and some rework/rebaseline commands are not yet fully exposed through
-the CLI.
+Gatekeep coordinates a full three-role workflow: it selects the next eligible
+task, creates an isolated branch and worktree, runs Coordinator, Implementer,
+and Reviewer model sessions over a pooled local loopback HTTP transport,
+performs authoritative Gatekeep-owned RED and GREEN pytest runs, validates
+reviews and retry loops, and stops at `GATE`, `BLOCKED`, `INTERRUPTED`, or a
+terminal state. `accept` and `reject` execute journaled Git transactions, and
+`proposal`, `resume`, `rewind`, `restart`, and `abandon` provide full recovery
+and contract-proposal workflows through the CLI.
 
 ## 2. Requirements
 
@@ -36,16 +37,15 @@ A target project must:
 - provide four contract files: PRD, SPEC, TODO, and MEMORY;
 - be writable by the current user.
 
-Future model-driven execution requires an OpenAI-compatible endpoint. Gatekeep
-currently accepts only HTTP(S) loopback endpoints such as
-`http://localhost:11434/v1` or `http://127.0.0.1:11434/v1`.
+Model-driven execution requires an OpenAI-compatible endpoint. Gatekeep
+accepts only HTTP(S) loopback endpoints such as `http://localhost:11434/v1` or
+`http://127.0.0.1:11434/v1`.
 
 ## 3. Installation
 
 ### 3.1 Install from a Source Checkout
 
-The recommended method during pre-alpha development is to use the repository
-checkout.
+You can run Gatekeep directly from a repository checkout:
 
 ```bash
 git clone https://github.com/dteenergy/Gatekeep.git
@@ -128,9 +128,18 @@ registry.json
 projects/
   <project-id>/
     state.json
+    events.jsonl
+    rounds/<n>/
+      evidence.json
+      review.json
+      trace.jsonl
 ```
 
-Do not edit these files manually.
+State transitions are written atomically (`write-temp` + `os.fsync` + `rename`)
+with a `schema_version`, and `events.jsonl` is maintained as an $O(1)$
+append-only journal. `evidence.json` records `config_hash`, `contract_hashes`,
+`prompt_hashes`, `red_result`, `freeze_hashes`, `green_result`, `diff_stats`,
+`loop_counts`, and `no_progress_flags`. Do not edit these files manually.
 
 Gatekeep resolves configuration in layers:
 
@@ -182,7 +191,10 @@ target:
   test_paths: ["tests/**"]
 ```
 
-If the contracts are under `docs/`, configure their full relative paths.
+If the contracts are under `docs/`, configure their full relative paths. When
+`target.test_command` uses a bare executable name such as `pytest` that is not
+on `PATH`, Gatekeep automatically falls back to the active Python interpreter's
+`bin/` directory.
 
 ### 5.1 SPEC Criteria
 
@@ -275,8 +287,12 @@ gatekeep run my-app
 ```
 
 `run` parses the contracts, checks active-run capacity, creates a task branch
-and worktree, invokes the configured Coordinator, Implementer, and Reviewer,
-executes Gatekeep-owned RED and GREEN pytest runs, validates the review, and
+and worktree, invokes the configured Coordinator, Implementer, and Reviewer
+(reusing pooled HTTP connections with configured timeouts and retries,
+enforcing `CONTEXT_OVERFLOW` prompt-size limits, and bounding `read_file` to
+64 KiB and `run_tests` `stdout`/`stderr` to 32 KiB each), executes
+Gatekeep-owned RED and GREEN pytest runs, validates the review with persisted
+retry tracking (`review_attempt`, `previous_failure`, and `loop_counts`), and
 stops at `GATE`, `BLOCKED`, `INTERRUPTED`, or a terminal state. A successful
 normal run prints the persisted gate summary.
 
@@ -322,6 +338,31 @@ TODO, appends MEMORY, commits the round, and fast-forward merges into the base
 branch. Rejection commits the note, audit artifacts, and next-round
 instructions on the task branch without merging.
 
+### 8.1 Proposals, Recovery, and Overrides
+
+Decide a stored contract proposal:
+
+```bash
+gatekeep proposal apply my-app P-001
+gatekeep proposal reject my-app P-001
+gatekeep proposal defer my-app P-001
+```
+
+Resume a stopped, blocked, or interrupted task (note required):
+
+```bash
+gatekeep resume my-app --note "resolved spec question"
+gatekeep resume my-app --from GREEN_VERIFY --dirty-action keep --note "continue after interrupt"
+```
+
+Rewind to a prior round, restart the task, or abandon it (note required):
+
+```bash
+gatekeep rewind my-app --round 1 --note "rework from round 1"
+gatekeep restart my-app --note "start fresh on task"
+gatekeep abandon my-app --note "superseded by new requirement"
+```
+
 ## 9. Trace and Diagnostics
 
 When a trace exists for the active task, display it with:
@@ -332,7 +373,11 @@ gatekeep trace my-app --task T001
 gatekeep trace my-app --task T001 --round 1
 ```
 
-Task and round filters must match the active state.
+Task and round filters must match the active state. Traces use an incremental
+$O(T)$ JSONL format: turn 1 records the initial `messages` and `tools`, while
+subsequent turns record only `delta_messages`. Every `response` entry includes
+monotonic `duration_ms` and normalized `prompt_tokens`, `completion_tokens`,
+and `total_tokens` (integer or `null`).
 
 Validate the current installation and a source checkout:
 
@@ -350,7 +395,7 @@ uv run pytest
 
 ## 10. Safety Rules
 
-Gatekeep enforces the following invariants in its implemented policy helpers:
+Gatekeep enforces the following invariants:
 
 1. RED must be verified and test files frozen before implementation.
 2. Verdict evidence comes from Gatekeep-owned runs, not model claims.
@@ -360,8 +405,8 @@ Gatekeep enforces the following invariants in its implemented policy helpers:
 6. Merges are fast-forward only and are not pushed automatically.
 7. Overrides require a note and must preserve history.
 8. Review scores require justification.
-9. Models receive permission-checked tools, never shell access.
-10. Model endpoints must be local loopback endpoints.
+9. Models receive permission-checked tools with bounded output caps (`64 KiB` `read_file`, `32 KiB` `run_tests` stdout/stderr), never shell access.
+10. Model endpoints must be local loopback endpoints, and prompts exceeding a role's configured `num_ctx` are rejected with `CONTEXT_OVERFLOW`.
 
 These rules must not be disabled through configuration.
 
@@ -382,11 +427,13 @@ gatekeep trace <alias> [--task <id>] [--round <number>]
 
 gatekeep accept <alias>
 gatekeep reject <alias> --note "<reason>"
-```
 
-The CLI currently does not provide end-to-end implementations of `resume`,
-`rewind`, `restart`, `abandon`, or proposal decisions even though helper
-modules for those behaviors exist.
+gatekeep proposal {apply|reject|defer} <alias> <proposal_id>
+gatekeep resume <alias> --note "<reason>" [--from <checkpoint>] [--dirty-action {keep|discard}]
+gatekeep rewind <alias> --round <number> --note "<reason>"
+gatekeep restart <alias> --note "<reason>"
+gatekeep abandon <alias> --note "<reason>"
+```
 
 ## 12. Receiving-Computer Smoke Test
 
@@ -504,6 +551,19 @@ requires a non-empty `--note`.
 
 Use a loopback endpoint. Gatekeep intentionally rejects cloud and non-loopback
 endpoints.
+
+### `CONTEXT_OVERFLOW` During a Model Session
+
+Gatekeep refuses to send prompts that exceed a role's configured `num_ctx`.
+Increase `roles.<role>.num_ctx` in `config.yaml` (if your local model supports
+a larger context window) or reduce the size of files/spec sections in scope.
+
+### Truncated Tool Output
+
+To protect small-context local models, `read_file` caps reads at 64 KiB and
+`run_tests` caps `stdout` and `stderr` at 32 KiB each, appending an explicit
+truncation notice. Run targeted test selections with `run_tests(selection=...)`
+to keep diagnostic output concise.
 
 ## 14. Further Reference
 

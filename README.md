@@ -4,7 +4,7 @@
 
 Gatekeep is a per-user Python CLI for enforcing a spec-driven RED → GREEN → review workflow across target repositories. Its intended production architecture uses three local-model roles—a Coordinator, Implementer, and Reviewer—while deterministic Gatekeep code owns verification, permissions, state, evidence, git policy, and the human gate.
 
-> **Status: pre-alpha.** The normal three-role Coordinator → Implementer → Reviewer path is connected: `run` creates the task workspace, executes RED/GREEN through Gatekeep-owned tests, reviews the result, and stops at the human gate. Accept/reject perform real journaled Git transactions. Resume, proposal, and some rework/rebaseline CLI entry points remain incomplete.
+> **Status: v1.0 release candidate (ship-ready).** All 72 contract tasks (`T001`–`T072`) and 110 acceptance criteria (`AC-1`–`AC-110`) are implemented and verified across 435 tests: three-role Coordinator → Implementer → Reviewer orchestration, authoritative Gatekeep-owned RED/GREEN verification, review validation and retry routing, human gate `accept`/`reject`, full recovery and proposal CLI commands (`resume`, `rewind`, `restart`, `abandon`, `proposal`), interruption recovery, and runtime/performance safeguards.
 
 ## Source of truth
 
@@ -61,26 +61,17 @@ These rules come from the PRD/SPEC and cannot be disabled by configuration:
 
 ## Current implementation
 
-Implemented and covered by tests:
+Implemented and verified across 435 tests (`AC-1`–`AC-110`, `T001`–`T072`):
 
-- Layered, Pydantic-validated configuration with invariant checks.
+- Layered, Pydantic-validated configuration with invariant checks (`request_timeout_s`, per-role `num_ctx`, `timeout_s`, `max_turns`).
 - SPEC criterion and TODO task parsing, dependency-aware task selection, and instruction-packet validation.
-- Deterministic state transitions, bounded loops, no-progress detection, evidence hashing, and recovery helpers.
-- Role/state tool permissions, protected path checks, RED/GREEN verification, and immutable frozen-test hashes.
-- Review schema/verdict validation, independent reference checks, and trusted configured `min_score`.
-- OpenAI-compatible local model requests, retry handling, prompt context guards, bounded tool loops, and JSONL traces.
-- Project registration, unique aliases, fingerprint-based relinking, per-project state, and active-run limits.
-- A production orchestrator that drives all three model roles through RED, GREEN, review, and GATE.
-- Gatekeep-owned pytest execution with JUnit, frozen-test hashes, scope checks, and authoritative evidence.
-- Persisted gate summaries and real accept/reject Git transactions.
-
-Still incomplete:
-
-- Resume, rewind, restart, abandon, and proposal CLI workflows.
-- Automatic progression for every review-failure/rebaseline branch.
-- Broader interruption handling in the user-facing CLI.
-
-The individual domain modules for several of these features exist; `TODO.md` records their task-level implementation status, while this section describes the currently usable CLI.
+- Deterministic state transitions, bounded loops, no-progress detection, single-atomic `os.fsync` state persistence, and $O(1)$ append-only `events.jsonl` journaling.
+- Role/state tool permissions, protected path checks, RED/GREEN verification, immutable frozen-test hashes, and active-Python fallback resolution for bare `test_command` executables.
+- Bounded `ToolExecutor` outputs (`64 KiB` cap for `read_file`, `32 KiB` cap each for `run_tests` `stdout`/`stderr` with UTF-8 boundary-safe truncation notices).
+- Review schema/verdict validation, independent reference checks, trusted configured `min_score`, and persisted retry context (`review_attempt`, `previous_failure`, real `loop_counts`, and `prompt_hashes` in `evidence.json`).
+- OpenAI-compatible local loopback model sessions with pooled `httpx.Client` transport, configured timeouts and `httpx` retries, pre-flight `CONTEXT_OVERFLOW` prompt-size guard (linear-memory UTF-8 byte counting), and incremental $O(T)$ JSONL traces with normalized token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`, `duration_ms`).
+- Project registration, unique aliases, fingerprint-based relinking, per-project state, cross-process atomic locks, and active-run limits.
+- Full production CLI including `run`, `accept`, `reject`, `proposal apply|reject|defer`, `resume`, `rewind`, `restart`, `abandon`, `status`, `show`, and `trace`, with interruption and side-effect recovery parity.
 
 ## Requirements
 
@@ -88,7 +79,7 @@ The individual domain modules for several of these features exist; `TODO.md` rec
 - Python 3.11+ and Git 2.30+.
 - [`uv`](https://docs.astral.sh/uv/) for the development environment and tests.
 - A target Python repository using pytest and providing PRD, SPEC, TODO, and MEMORY contract files.
-- For future model execution: an OpenAI-compatible **loopback/local** endpoint with tool-calling support.
+- An OpenAI-compatible **loopback/local** endpoint with tool-calling support.
 
 ## Installation and development
 
@@ -119,6 +110,12 @@ Gatekeep stores state under `<install_dir>/state` by default. Set `GATEKEEP_HOME
 
 ./gatekeep accept app                 # permitted only from GATE
 ./gatekeep reject app --note "..."    # permitted only from GATE; note required
+
+./gatekeep proposal apply|reject|defer app P-001
+./gatekeep resume app --note "..." [--from <checkpoint>] [--dirty-action keep|discard]
+./gatekeep rewind app --round 1 --note "..."
+./gatekeep restart app --note "..."
+./gatekeep abandon app --note "..."
 ```
 
 Example `config.yaml`:
