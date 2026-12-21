@@ -48,3 +48,36 @@ def test_overflow_raises_context_overflow_error() -> None:
             num_ctx=100,
             reserved_output_tokens=20,
         )
+
+
+@pytest.mark.criterion("AC-105")
+def test_estimate_prompt_tokens_avoids_full_byte_copy_for_large_ascii() -> None:
+    import tracemalloc
+
+    large_ascii = "a" * (4 * 1024 * 1024)
+    tracemalloc.start()
+    try:
+        tokens = estimate_prompt_tokens(large_ascii)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert tokens == (len(large_ascii) + 3) // 4
+    assert peak < 256 * 1024
+
+
+@pytest.mark.criterion("AC-105")
+def test_estimate_prompt_tokens_avoids_full_byte_copy_for_large_unicode() -> None:
+    import tracemalloc
+
+    large_unicode = "é" * (1024 * 1024)
+    expected_bytes = len(large_unicode) * 2
+    tracemalloc.start()
+    try:
+        tokens = estimate_prompt_tokens(large_unicode)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert tokens == (expected_bytes + 3) // 4
+    assert peak < 1024 * 1024

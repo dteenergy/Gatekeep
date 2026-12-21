@@ -7,6 +7,7 @@ import time
 from typing import Callable, Mapping
 
 from gatekeep.model_client import build_chat_payload
+from gatekeep.prompt_guard import PromptGuardError, validate_prompt_size
 from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
 
 
@@ -39,6 +40,7 @@ class ModelSession:
         num_ctx: int = 32768,
         temperature: float = 0.0,
         sleep: Callable[[float], None] = time.sleep,
+        reserved_output_tokens: int | None = None,
     ) -> None:
         """Initialize one bounded model session."""
         self.endpoint = endpoint
@@ -53,6 +55,7 @@ class ModelSession:
         self.num_ctx = num_ctx
         self.temperature = temperature
         self.sleep = sleep
+        self.reserved_output_tokens = reserved_output_tokens
 
     def run(self) -> ModelSessionResult:
         """Execute the production model/tool loop."""
@@ -84,6 +87,26 @@ class ModelSession:
                 temperature=self.temperature,
                 num_ctx=self.num_ctx,
             )
+            reserved = (
+                self.reserved_output_tokens
+                if self.reserved_output_tokens is not None
+                else min(1024, max(0, self.num_ctx // 4))
+            )
+            serialized_prompt = json.dumps(
+                {
+                    "messages": payload["messages"],
+                    "tools": payload["tools"],
+                },
+                sort_keys=True,
+            )
+            try:
+                validate_prompt_size(
+                    serialized_prompt,
+                    num_ctx=self.num_ctx,
+                    reserved_output_tokens=reserved,
+                )
+            except PromptGuardError as error:
+                self._fail(str(error))
             self._trace(
                 {
                     "kind": "request",

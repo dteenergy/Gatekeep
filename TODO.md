@@ -101,7 +101,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase10 — Performance, durability, and runtime conformance
 
-- [ ] T066 Wire prompt-size guard into ModelSession and eliminate duplicate byte allocation — AC-17, AC-105 — depends: T036, T051
+- [x] T066 Wire prompt-size guard into ModelSession and eliminate duplicate byte allocation — AC-17, AC-105 — depends: T036, T051
 - [ ] T067 Pooled httpx transport, configured timeouts, and httpx retry handling — AC-18, AC-106 — depends: T035, T051
 - [ ] T068 Linear-growth incremental traces and normalized token-count fields — AC-23, AC-107 — depends: T037, T051
 - [ ] T069 O(1) journal appends and single-atomic fsynced state transitions — AC-66, AC-90, AC-108 — depends: T027, T047, T052

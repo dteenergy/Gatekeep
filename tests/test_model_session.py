@@ -282,3 +282,94 @@ def test_transport_failure_retries_within_model_turn(
     assert result.turns == 1
     assert attempts == 3
     assert sleeps == [0.25, 0.5]
+
+
+@pytest.mark.criterion("AC-17")
+@pytest.mark.criterion("AC-105")
+def test_session_refuses_oversized_initial_prompt_before_http_call(
+    executor: ToolExecutor,
+    tmp_path: Path,
+) -> None:
+    post_calls = 0
+
+    def post(url: str, payload: dict[str, object]) -> object:
+        nonlocal post_calls
+        post_calls += 1
+        return response("submit_done", {"stage": "RED"})
+
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "x" * 4000},),
+        tools=(),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=3,
+        timeout_s=10,
+        post=post,
+        num_ctx=256,
+    )
+
+    with pytest.raises(ModelSessionError, match="CONTEXT_OVERFLOW"):
+        session.run()
+
+    assert post_calls == 0
+    trace = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text().splitlines()
+    ]
+    assert any(
+        entry.get("kind") == "error"
+        and "CONTEXT_OVERFLOW" in str(entry.get("error", ""))
+        for entry in trace
+    )
+
+
+@pytest.mark.criterion("AC-17")
+@pytest.mark.criterion("AC-105")
+def test_session_refuses_growing_multi_turn_history_before_second_request(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_big.py").write_text(
+        "# " + ("y" * 3000) + "\n",
+        encoding="utf-8",
+    )
+    big_executor = ToolExecutor(
+        repo,
+        role="Implementer",
+        state="RED",
+        write_paths=("src/**", "tests/**"),
+        test_paths=("tests/**",),
+    )
+    post_calls = 0
+
+    def post(url: str, payload: dict[str, object]) -> object:
+        nonlocal post_calls
+        post_calls += 1
+        return response(
+            "read_file",
+            {"path": "tests/test_big.py"},
+            call_id=f"call-{post_calls}",
+        )
+
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Read test_big.py"},),
+        tools=(
+            {"type": "function", "function": {"name": "read_file"}},
+        ),
+        executor=big_executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=5,
+        timeout_s=10,
+        post=post,
+        num_ctx=400,
+    )
+
+    with pytest.raises(ModelSessionError, match="CONTEXT_OVERFLOW"):
+        session.run()
+
+    assert post_calls == 1

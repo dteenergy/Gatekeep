@@ -1,15 +1,28 @@
 """Prompt token estimation and context overflow guard."""
 
 
+_UTF8_CHUNK_SIZE = 65536
+
+
 class PromptGuardError(Exception):
     """Raised when an assembled prompt exceeds role capacity."""
+
+
+def _utf8_byte_length(text: str) -> int:
+    """Compute UTF-8 byte length without copying the full string."""
+    if text.isascii():
+        return len(text)
+    total = 0
+    for start in range(0, len(text), _UTF8_CHUNK_SIZE):
+        total += len(text[start : start + _UTF8_CHUNK_SIZE].encode("utf-8"))
+    return total
 
 
 def estimate_prompt_tokens(text: str) -> int:
     """Estimate prompt tokens for context-guard purposes."""
     if not text:
         return 0
-    byte_length = len(text.encode("utf-8"))
+    byte_length = _utf8_byte_length(text)
     character_estimate = (len(text) + 3) // 4
     byte_estimate = (byte_length + 3) // 4
     return max(1, character_estimate, byte_estimate)

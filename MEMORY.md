@@ -337,3 +337,8 @@ Entry format:
 - Done: Added the PRD-complete production acceptance matrix and fixed `run` to resume persisted active tasks before fresh selection, closing the Phase 9 normal/recovery/command/interrupt acceptance surface (AC-104).
 - Decisions: An existing nonterminal state belongs to the same project run and bypasses fresh task selection and per-user active-run refusal; terminal projects may start a new task.
 - Commits: T065: complete PRD acceptance matrix
+
+## T066 — 2026-12-21 — Accepted
+- Done: Wired `validate_prompt_size` into `ModelSession.run` before every model turn (refusing oversized initial prompts and growing multi-turn histories with `CONTEXT_OVERFLOW` before HTTP dispatch) and replaced full-string UTF-8 encoding in `estimate_prompt_tokens` with an ASCII fast path plus chunked UTF-8 counting (AC-17, AC-105).
+- Decisions: Default reserved output budget is `min(1024, max(0, num_ctx // 4))` when not explicitly supplied; overflow errors are traced and raised as `ModelSessionError` before any network call.
+- Commits: T066: wire prompt-size guard into ModelSession and avoid full byte copy
