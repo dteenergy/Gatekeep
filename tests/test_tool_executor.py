@@ -254,3 +254,64 @@ def test_specialized_tool_dispatches_to_deterministic_handler(
         "test_id": "tests/test_app.py::test_value",
         "status": "routed",
     }
+
+
+@pytest.mark.criterion("AC-110")
+def test_read_file_truncates_oversized_files_with_notice(
+    target_repo: Path,
+) -> None:
+    (target_repo / "src" / "huge.txt").write_text("a" * 100_000, encoding="utf-8")
+    (target_repo / "src" / "utf8_huge.txt").write_text("é" * 40_000, encoding="utf-8")
+    executor = ToolExecutor(
+        target_repo,
+        role="Implementer",
+        state="RED",
+        write_paths=("src/**", "tests/**"),
+        test_paths=("tests/**",),
+    )
+
+    small = executor.execute("read_file", {"path": "src/app.py"})
+    huge = executor.execute("read_file", {"path": "src/huge.txt"})
+    utf8_huge = executor.execute("read_file", {"path": "src/utf8_huge.txt"})
+
+    assert small.result == "VALUE = 1\n"
+    assert isinstance(huge.result, str)
+    assert "truncated" in huge.result.lower()
+    assert len(huge.result.encode("utf-8")) <= 65536 + 128
+    assert isinstance(utf8_huge.result, str)
+    assert "truncated" in utf8_huge.result.lower()
+    assert len(utf8_huge.result.encode("utf-8")) <= 65536 + 128
+
+
+@pytest.mark.criterion("AC-110")
+def test_run_tests_truncates_oversized_stdout_and_stderr_with_notice(
+    target_repo: Path,
+) -> None:
+    import sys
+
+    noisy = target_repo / "noisy.py"
+    noisy.write_text(
+        "import sys\n"
+        "sys.stdout.write('O' * 50_000)\n"
+        "sys.stderr.write('E' * 50_000)\n",
+        encoding="utf-8",
+    )
+    executor = ToolExecutor(
+        target_repo,
+        role="Implementer",
+        state="GREEN",
+        write_paths=("src/**",),
+        test_paths=("tests/**",),
+        test_command=(sys.executable, "noisy.py"),
+    )
+
+    result = executor.execute("run_tests", {})
+
+    assert result.ok is True
+    assert isinstance(result.result, dict)
+    stdout = str(result.result["stdout"])
+    stderr = str(result.result["stderr"])
+    assert "truncated" in stdout.lower()
+    assert "truncated" in stderr.lower()
+    assert len(stdout.encode("utf-8")) <= 32768 + 128
+    assert len(stderr.encode("utf-8")) <= 32768 + 128

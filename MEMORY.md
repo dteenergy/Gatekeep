@@ -367,3 +367,8 @@ Entry format:
 - Done: Wired persisted `review_attempt` into `orchestrate_review` in `_review_validate_handler`, injected persisted `last_failure` into `{previous_failure}` and persisted `prompt.prompt_hashes` in `_model_session`, and recorded real `loop_counts`, `no_progress_flags`, and `prompt_hashes` in `evidence.json` and the GATE summary in `_persist_gate_fields` (AC-30, AC-40, AC-44, AC-87, AC-96, AC-97, AC-100).
 - Decisions: Clean first-attempt passes normalize `loop_counts` to `>= 1` while preserving higher persisted retry counts; `last_failure` is serialized deterministically as sorted JSON into `{previous_failure}`.
 - Commits: T071: wire persisted retry state, real loop_counts, and prompt_hashes into ProductionRuntime
+
+## T072 — 2026-12-21 — Accepted
+- Done: Bounded `ToolExecutor._read_file` to 64 KiB (`DEFAULT_MAX_READ_BYTES`) using bounded binary reads and UTF-8 boundary-safe truncation, and bounded `ToolExecutor._run_tests` `stdout` and `stderr` to 32 KiB each (`DEFAULT_MAX_TEST_OUTPUT_BYTES`) with explicit truncation notices; verified full 435-test suite passes (AC-94, AC-110).
+- Decisions: Binary reads stop at `max_read_bytes + 1` so giant files are never loaded into memory, and strict UTF-8 decoding still rejects invalid binary files while cleanly trimming mid-codepoint truncation boundaries.
+- Commits: T072: bound ToolExecutor read_file and run_tests outputs with truncation notices

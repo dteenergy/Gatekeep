@@ -14,6 +14,10 @@ class ToolExecutionError(Exception):
     """Raised when a permitted tool cannot be executed safely."""
 
 
+DEFAULT_MAX_READ_BYTES = 65536
+DEFAULT_MAX_TEST_OUTPUT_BYTES = 32768
+
+
 @dataclass(frozen=True)
 class ToolExecutionResult:
     """Structured result returned to a model tool caller."""
@@ -42,6 +46,8 @@ class ToolExecutor:
             str,
             Callable[[Mapping[str, object]], object],
         ] | None = None,
+        max_read_bytes: int = DEFAULT_MAX_READ_BYTES,
+        max_test_output_bytes: int = DEFAULT_MAX_TEST_OUTPUT_BYTES,
     ) -> None:
         """Initialize one bounded tool execution context."""
         self.repo_root = Path(repo_root)
@@ -54,6 +60,8 @@ class ToolExecutor:
         self.test_command = tuple(test_command)
         self.test_timeout_s = test_timeout_s
         self.handlers = dict(handlers or {})
+        self.max_read_bytes = max_read_bytes
+        self.max_test_output_bytes = max_test_output_bytes
 
     def execute(
         self,
@@ -116,7 +124,15 @@ class ToolExecutor:
         if not resolved.is_file():
             raise ToolExecutionError(f"path is not a file: {resolved}")
         try:
-            content = resolved.read_text(encoding="utf-8")
+            with resolved.open("rb") as stream:
+                raw = stream.read(self.max_read_bytes + 1)
+            if len(raw) <= self.max_read_bytes:
+                content = raw.decode("utf-8")
+            else:
+                content = _decode_truncated_utf8(
+                    raw[: self.max_read_bytes],
+                    self.max_read_bytes,
+                )
         except (OSError, UnicodeError) as error:
             raise ToolExecutionError(
                 f"cannot read path {resolved}: {error}"
@@ -237,11 +253,38 @@ class ToolExecutor:
             ok=completed.returncode == 0,
             result={
                 "returncode": completed.returncode,
-                "stdout": completed.stdout,
-                "stderr": completed.stderr,
+                "stdout": _truncate_text(
+                    completed.stdout,
+                    self.max_test_output_bytes,
+                ),
+                "stderr": _truncate_text(
+                    completed.stderr,
+                    self.max_test_output_bytes,
+                ),
             },
             informational=True,
         )
+
+
+def _decode_truncated_utf8(head: bytes, max_bytes: int) -> str:
+    """Decode a truncated UTF-8 prefix without splitting multi-byte characters."""
+    for trim in range(4):
+        chunk = head[:-trim] if trim else head
+        try:
+            text = chunk.decode("utf-8")
+            return f"{text}\n...[truncated to {max_bytes} bytes]"
+        except UnicodeDecodeError as error:
+            if error.start < len(chunk) - 3:
+                raise
+    return head.decode("utf-8")
+
+
+def _truncate_text(text: str, max_bytes: int) -> str:
+    """Bound UTF-8 text to max_bytes with an explicit truncation notice."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return _decode_truncated_utf8(encoded[:max_bytes], max_bytes)
 
 
 def _matches_any(path: str, patterns: tuple[str, ...]) -> bool:
