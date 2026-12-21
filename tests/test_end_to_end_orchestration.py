@@ -277,3 +277,59 @@ def test_tool_definitions_include_object_properties_for_strict_openai_servers(
         assert parameters["type"] == "object"
         _assert_valid_object_schemas(parameters)
 
+
+def test_failure_action_enforces_retry_limit_across_changing_diffs(
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+    from gatekeep.engine import TaskState
+    from gatekeep.runtime import ProductionRuntime
+
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "RED_VERIFY",
+                "task_id": "T001",
+                "round": 1,
+                "loop_counts": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime = ProductionRuntime.__new__(ProductionRuntime)
+    runtime.state_file = state_file
+    runtime.state = json.loads(state_file.read_text(encoding="utf-8"))
+    runtime.config = SimpleNamespace(
+        loops=SimpleNamespace(red_max=2, green_max=3, review_max=2)
+    )
+
+    first = runtime._failure_action(
+        TaskState.RED_VERIFY,
+        diff_hash="diff-1",
+        failing_tests=("tests/test_a.py",),
+        error="invalid RED result: missing",
+    )
+    second = runtime._failure_action(
+        TaskState.RED_VERIFY,
+        diff_hash="diff-2",
+        failing_tests=("tests/test_a.py",),
+        error="invalid RED result: missing",
+    )
+    third = runtime._failure_action(
+        TaskState.RED_VERIFY,
+        diff_hash="diff-3",
+        failing_tests=("tests/test_a.py",),
+        error="invalid RED result: missing",
+    )
+
+    assert first == "red_retry"
+    assert second == "red_retry"
+    assert third == "red_blocked"
+    persisted = json.loads(state_file.read_text(encoding="utf-8"))
+    assert persisted["loop_counts"]["red"] == 3
+    assert persisted["blocked_deliverable"]["stage"] == "RED"
+    assert persisted["blocked_deliverable"]["limit"] == 2
+
+

@@ -456,7 +456,12 @@ class ProductionRuntime:
             TaskState.GREEN_VERIFY: "GREEN",
             TaskState.REVIEW_VALIDATE: "REVIEW",
         }[state]
-        counts = self.state.get("loop_counts", {})
+        current = (
+            self._read_state()
+            if self.state_file.is_file()
+            else self.state
+        )
+        counts = current.get("loop_counts", {})
         if not isinstance(counts, dict):
             counts = {}
         previous_attempts = int(counts.get(stage.lower(), 0))
@@ -468,7 +473,7 @@ class ProductionRuntime:
                     green_max=getattr(self.config.loops, "green_max", 3),
                     review_max=getattr(self.config.loops, "review_max", 2),
                 )
-                history = self.state.get("loop_history", {})
+                history = current.get("loop_history", {})
                 if isinstance(history, dict):
                     for history_stage, previous in history.items():
                         if not isinstance(previous, dict):
@@ -507,6 +512,9 @@ class ProductionRuntime:
                 else f"{stage.lower()}_blocked"
             )
 
+        existing_history = current.get("loop_history", {})
+        if not isinstance(existing_history, dict):
+            existing_history = {}
         self._persist(
             {
                 "loop_counts": {
@@ -520,7 +528,7 @@ class ProductionRuntime:
                     "failing_tests": list(failing_tests),
                 },
                 "loop_history": {
-                    **self.state.get("loop_history", {}),
+                    **existing_history,
                     stage: {
                         "diff_hash": diff_hash,
                         "failing_tests": list(failing_tests),
@@ -960,6 +968,8 @@ class ProductionRuntime:
     def _persist(self, values: Mapping[str, object]) -> None:
         """Merge production runtime state."""
         TaskStateStore(self.state_file).write(values)
+        if isinstance(getattr(self, "state", None), dict):
+            self.state.update(values)
 
     @staticmethod
     def _git(repo: Path, *arguments: str) -> str:
