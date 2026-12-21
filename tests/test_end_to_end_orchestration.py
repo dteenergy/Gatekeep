@@ -245,3 +245,35 @@ def test_run_drives_three_roles_to_gate_and_accepts(
     assert "- [x] T060" in (target / "TODO.md").read_text()
     assert (target / "src" / "value.txt").read_text() == "green"
     assert (target / ".gatekeep" / "T060" / "round-1" / "decision.md").is_file()
+
+
+def _assert_valid_object_schemas(schema: object) -> None:
+    if isinstance(schema, dict):
+        if schema.get("type") == "object":
+            assert isinstance(schema.get("properties"), dict)
+        for value in schema.values():
+            _assert_valid_object_schemas(value)
+    elif isinstance(schema, (list, tuple)):
+        for item in schema:
+            _assert_valid_object_schemas(item)
+
+
+@pytest.mark.parametrize("role", ["Coordinator", "Implementer", "Reviewer"])
+def test_tool_definitions_include_object_properties_for_strict_openai_servers(
+    role: str,
+) -> None:
+    from gatekeep.runtime import _tool_definitions
+    from gatekeep.tools import ToolRegistry
+
+    tools = _tool_definitions(role)
+    assert tools
+    for tool in tools:
+        assert tool["type"] == "function"
+        function = tool["function"]
+        assert isinstance(function, dict)
+        assert function["name"] in ToolRegistry.ROLE_TOOLS[role]
+        parameters = function["parameters"]
+        assert isinstance(parameters, dict)
+        assert parameters["type"] == "object"
+        _assert_valid_object_schemas(parameters)
+

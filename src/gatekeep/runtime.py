@@ -973,10 +973,234 @@ class ProductionRuntime:
         return completed.stdout.strip()
 
 
+_TOOL_SCHEMAS: dict[str, dict[str, object]] = {
+    "read_file": {
+        "description": "Read a UTF-8 file inside the repository.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Repository-relative file path.",
+                },
+            },
+            "required": ["path"],
+        },
+    },
+    "list_dir": {
+        "description": "List sorted entries inside a repository directory.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Repository-relative directory path (use '.' for root).",
+                },
+            },
+            "required": ["path"],
+        },
+    },
+    "write_file": {
+        "description": "Write UTF-8 content to a permitted repository file.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Repository-relative file path within allowed write_paths.",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "Complete file contents to write.",
+                },
+            },
+            "required": ["path", "content"],
+        },
+    },
+    "run_tests": {
+        "description": "Run the configured test command for informational feedback.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "selection": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional repository-relative test paths to run.",
+                },
+            },
+        },
+    },
+    "read_evidence": {
+        "description": "Read deterministic Gatekeep evidence for the current round.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+        },
+    },
+    "submit_instructions": {
+        "description": "Submit the instruction packet for the Implementer round.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "round": {"type": "integer"},
+                "branch": {"type": "string"},
+                "criteria": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "tests_required": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "criterion": {"type": "string"},
+                            "behaviour": {"type": "string"},
+                        },
+                        "required": ["criterion", "behaviour"],
+                    },
+                },
+                "write_paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "done_conditions": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": [
+                "task_id",
+                "round",
+                "branch",
+                "criteria",
+                "tests_required",
+                "write_paths",
+                "done_conditions",
+            ],
+        },
+    },
+    "validate_review": {
+        "description": "Validate the Reviewer report and specify routing.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "valid": {"type": "boolean"},
+                "routes": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": {"type": "string"},
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["valid", "routes", "reasons"],
+        },
+    },
+    "submit_done": {
+        "description": "Signal completion of the current Implementer stage.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "stage": {
+                    "type": "string",
+                    "enum": ["RED", "GREEN"],
+                },
+            },
+            "required": ["stage"],
+        },
+    },
+    "submit_report": {
+        "description": "Submit the structured Reviewer report for this round.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string"},
+                "round": {"type": "integer"},
+                "rubric": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "dimension": {"type": "string"},
+                            "score": {"type": "integer"},
+                            "justification": {"type": "string"},
+                            "refs": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                        },
+                        "required": [
+                            "dimension",
+                            "score",
+                            "justification",
+                            "refs",
+                        ],
+                    },
+                },
+                "overall_score": {"type": "integer"},
+                "overall_justification": {"type": "string"},
+                "overall_refs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                },
+                "findings": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "severity": {
+                                "type": "string",
+                                "enum": ["blocking", "major", "minor"],
+                            },
+                            "target": {
+                                "type": "string",
+                                "enum": ["tests", "code", "spec"],
+                            },
+                            "criterion": {"type": "string"},
+                            "location": {"type": "string"},
+                            "description": {"type": "string"},
+                        },
+                        "required": [
+                            "id",
+                            "severity",
+                            "target",
+                            "criterion",
+                            "location",
+                            "description",
+                        ],
+                    },
+                },
+                "verdict": {
+                    "type": "string",
+                    "enum": ["pass", "fail"],
+                },
+            },
+            "required": [
+                "task_id",
+                "round",
+                "rubric",
+                "overall_score",
+                "overall_justification",
+                "overall_refs",
+                "findings",
+                "verdict",
+            ],
+        },
+    },
+}
+
+
 def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
-    """Return minimal OpenAI schemas for one role."""
+    """Return OpenAI-compatible tool schemas for one role."""
     if role == "Coordinator":
         names = (
+            "read_file",
+            "list_dir",
+            "read_evidence",
             "submit_instructions",
             "validate_review",
         )
@@ -985,6 +1209,7 @@ def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
             "read_file",
             "list_dir",
             "write_file",
+            "run_tests",
             "submit_done",
         )
     else:
@@ -994,7 +1219,7 @@ def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
             "type": "function",
             "function": {
                 "name": name,
-                "parameters": {"type": "object"},
+                **_TOOL_SCHEMAS[name],
             },
         }
         for name in names
