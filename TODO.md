@@ -106,3 +106,5 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T068 Linear-growth incremental traces and normalized token-count fields — AC-23, AC-107 — depends: T037, T051
 - [x] T069 O(1) journal appends and single-atomic fsynced state transitions — AC-66, AC-90, AC-108 — depends: T027, T047, T052
 - [x] T070 Fix end-to-end three-role orchestration regression and add performance conformance tests — AC-99, AC-105, AC-106, AC-107, AC-108, AC-109 — depends: T060, T065, T066, T067, T068, T069
+- [ ] T071 Wire persisted review_attempt, previous_failure, real loop_counts, and prompt_hashes into ProductionRuntime — AC-30, AC-40, AC-44, AC-87, AC-96, AC-97, AC-100 — depends: T061, T070
+- [ ] T072 Bound ToolExecutor read_file and run_tests output sizes with truncation notices — AC-94, AC-110 — depends: T053, T070

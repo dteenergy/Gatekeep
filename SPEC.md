@@ -395,6 +395,7 @@ Your rules:
 - **AC-24** No role shall have a shell or arbitrary command tool.
 - **AC-25** All paths shall be resolved and rejected if they escape the target repo (including via `..` or symlinks).
 - **AC-26** Git and contract tools shall be available only in the states listed above; a call in any other state is rejected.
+- **AC-110** `ToolExecutor` shall bound tool outputs returned to model sessions: `read_file` shall reject or truncate files exceeding a deterministic byte cap (default 64 KiB) with an explicit truncation notice, and `run_tests` shall cap captured `stdout` and `stderr` (default 32 KiB each) with an explicit truncation notice so oversized tool results do not exhaust small-context local models. **[SPEC-PROPOSED]**
 
 ## 8. Task loop (FR-6 to FR-16)
 
@@ -744,6 +745,7 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-24 | Incremental $O(T)$ trace format and normalized token-count fields | AC-107 |
 | S-25 | $O(1)$ journal appends and single-atomic fsynced state transitions | AC-108 |
 | S-26 | End-to-end three-role regression fix and performance conformance suite | AC-109 |
+| S-27 | Bounded ToolExecutor output caps for read_file and run_tests | AC-110 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -772,11 +774,11 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-31 to FR-35 | AC-66 to AC-74, AC-90, AC-91, AC-108 |
 | FR-36 to FR-39 | AC-76 to AC-80 |
 | FR-40, FR-41 | AC-1, AC-2, AC-89 |
-| FR-42, FR-43 | AC-3 to AC-5, AC-17, AC-105, AC-106 |
+| FR-42, FR-43 | AC-3 to AC-5, AC-17, AC-105, AC-106, AC-110 |
 | FR-44, FR-45 | AC-23, AC-87, AC-107, §16 |
 | FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88, AC-105 |
 | FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99, AC-100, AC-101, AC-103, AC-104, AC-108, AC-109 |
-| FR-7 to FR-10 | AC-94, AC-95, AC-100, AC-104 |
+| FR-7 to FR-10 | AC-94, AC-95, AC-100, AC-104, AC-110 |
 | FR-14 | AC-96, AC-100, AC-104 |
 | FR-15, FR-16 | AC-30 to AC-35, AC-100, AC-102, AC-104 |
 | FR-17 to FR-20, FR-23 | AC-97, AC-101, AC-104 |
