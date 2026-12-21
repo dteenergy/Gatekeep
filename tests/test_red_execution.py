@@ -71,6 +71,46 @@ def test_red_executor_produces_junit_failures_and_frozen_hashes(
 
 
 @pytest.mark.criterion("AC-95")
+def test_red_executor_accepts_pytest_fail_inside_except_import_error(
+    git_repo: Path,
+    tmp_path: Path,
+) -> None:
+    test_file = git_repo / "tests" / "test_greenfield.py"
+    test_file.parent.mkdir()
+    test_file.write_text(
+        "import pytest\n\n"
+        "@pytest.mark.criterion(\"AC-1\")\n"
+        "def test_greenfield_module():\n"
+        "    try:\n"
+        "        from missing_pkg import MissingClass\n"
+        "    except ImportError:\n"
+        "        pytest.fail('MissingClass not yet implemented')\n"
+        "    assert MissingClass is not None\n",
+        encoding="utf-8",
+    )
+    git(git_repo, "add", "tests/test_greenfield.py")
+    junit = tmp_path / "red.xml"
+    executor = RedExecutor(
+        worktree=git_repo,
+        test_command=(sys.executable, "-m", "pytest"),
+        test_paths=("tests/**",),
+        packet_criteria=("AC-1",),
+        timeout_s=30,
+    )
+
+    result = executor.run(
+        changed_paths=("tests/test_greenfield.py",),
+        new_tests=("tests/test_greenfield.py",),
+        preexisting_tests_passed=True,
+        criterion_tests={"AC-1": ("tests/test_greenfield.py",)},
+        junit_xml=junit,
+    )
+
+    assert result.passed is True
+    assert result.failure_types == {"tests/test_greenfield.py": "assertion"}
+
+
+@pytest.mark.criterion("AC-95")
 def test_red_executor_rejects_collection_failure_and_keeps_scope(
     git_repo: Path,
     tmp_path: Path,

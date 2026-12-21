@@ -241,18 +241,23 @@ def _test_case_matches(case_id: str, test: str) -> bool:
 
 def _failure_type(node: ElementTree.Element) -> str:
     """Classify one JUnit failure into RED verifier vocabulary."""
-    failure = " ".join(
+    header = " ".join(
         filter(
             None,
             (
                 node.get("message", ""),
-                node.text or "",
                 node.get("type", ""),
             ),
         )
     ).lower()
-    if "syntaxerror" in failure or "importerror" in failure or "collection" in failure:
+    if (
+        node.tag == "error"
+        or "syntaxerror" in header
+        or "importerror" in header
+        or "modulenotfounderror" in header
+        or "collection" in header
+    ):
         return "collection"
-    if "notimplemented" in failure:
+    if "notimplemented" in header:
         return "notimplemented"
     return "assertion"
