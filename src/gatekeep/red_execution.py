@@ -118,6 +118,7 @@ class RedExecutor:
                 packet_criteria=self.packet_criteria,
                 touched_test_files=touched,
                 collected=collected,
+                worktree=self.worktree,
             )
         except VerificationError as error:
             raise RedExecutionError(f"invalid RED result: {error}") from error

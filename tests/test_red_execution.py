@@ -111,6 +111,42 @@ def test_red_executor_accepts_pytest_fail_inside_except_import_error(
 
 
 @pytest.mark.criterion("AC-95")
+def test_red_executor_freeze_hashes_are_worktree_relative_when_under_cwd(
+    git_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    test_file = git_repo / "tests" / "test_nested.py"
+    test_file.parent.mkdir()
+    test_file.write_text(
+        "import pytest\n\n"
+        "@pytest.mark.criterion(\"AC-1\")\n"
+        "def test_nested():\n"
+        "    assert False\n",
+        encoding="utf-8",
+    )
+    git(git_repo, "add", "tests/test_nested.py")
+    monkeypatch.chdir(git_repo.parent)
+    executor = RedExecutor(
+        worktree=git_repo,
+        test_command=(sys.executable, "-m", "pytest"),
+        test_paths=("tests/**",),
+        packet_criteria=("AC-1",),
+        timeout_s=30,
+    )
+
+    result = executor.run(
+        changed_paths=("tests/test_nested.py",),
+        new_tests=("tests/test_nested.py",),
+        preexisting_tests_passed=True,
+        criterion_tests={"AC-1": ("tests/test_nested.py",)},
+        junit_xml=tmp_path / "red.xml",
+    )
+
+    assert list(result.freeze_hashes) == ["tests/test_nested.py"]
+
+
+@pytest.mark.criterion("AC-95")
 def test_red_executor_rejects_collection_failure_and_keeps_scope(
     git_repo: Path,
     tmp_path: Path,

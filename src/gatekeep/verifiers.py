@@ -49,6 +49,7 @@ def verify_red(
     packet_criteria: Iterable[str],
     touched_test_files: Iterable[Path],
     collected: bool = True,
+    worktree: Path | None = None,
 ) -> RedVerification:
     """Verify RED evidence and freeze touched test files."""
     changed = tuple(changed_paths)
@@ -83,15 +84,16 @@ def verify_red(
             )
 
     freeze_hashes: dict[str, str] = {}
+    root = Path(worktree).resolve() if worktree is not None else Path.cwd().resolve()
     for test_file in touched_test_files:
         test_path = Path(test_file)
         try:
-            relative_name = str(test_path.resolve().relative_to(Path.cwd().resolve()))
+            relative_name = test_path.resolve().relative_to(root).as_posix()
         except ValueError:
             parts = test_path.parts
             if "tests" in parts:
                 tests_index = parts.index("tests")
-                relative_name = str(Path(*parts[tests_index:]))
+                relative_name = Path(*parts[tests_index:]).as_posix()
             else:
                 relative_name = test_path.name
         freeze_hashes[relative_name] = hashlib.sha256(
