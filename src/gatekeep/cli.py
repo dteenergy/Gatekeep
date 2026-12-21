@@ -25,6 +25,10 @@ from gatekeep.runtime import (
     ProductionRuntime,
     RuntimeError as ProductionRuntimeError,
 )
+from gatekeep.recovery_commands import (
+    RecoveryCommandError,
+    RecoveryCommands,
+)
 from gatekeep.gate_transaction import (
     GateTransaction,
     GateTransactionError,
@@ -196,7 +200,10 @@ def _parser() -> argparse.ArgumentParser:
     config_validate.add_argument("--user", type=Path)
     config_validate.add_argument("--project", type=Path)
 
-    run = subcommands.add_parser("run", help="Select the next eligible task.")
+    run = subcommands.add_parser(
+        "run",
+        help="Orchestrate the next eligible task until a stop state.",
+    )
     run.add_argument("alias")
 
     status = subcommands.add_parser("status", help="Show project state.")
@@ -212,6 +219,39 @@ def _parser() -> argparse.ArgumentParser:
     reject = subcommands.add_parser("reject", help="Reject a gated round.")
     reject.add_argument("alias")
     reject.add_argument("--note", required=False)
+
+    proposal = subcommands.add_parser(
+        "proposal",
+        help="Decide a stored contract proposal.",
+    )
+    proposal.add_argument(
+        "proposal_command",
+        choices=("apply", "reject", "defer"),
+    )
+    proposal.add_argument("alias")
+    proposal.add_argument("proposal_id")
+
+    resume = subcommands.add_parser("resume", help="Resume a stopped task.")
+    resume.add_argument("alias")
+    resume.add_argument("--from", dest="checkpoint")
+    resume.add_argument(
+        "--dirty-action",
+        choices=("keep", "discard"),
+    )
+    resume.add_argument("--note", required=True)
+
+    rewind = subcommands.add_parser("rewind", help="Rewind to a prior round.")
+    rewind.add_argument("alias")
+    rewind.add_argument("--round", type=int, required=True)
+    rewind.add_argument("--note", required=True)
+
+    restart = subcommands.add_parser("restart", help="Restart a task.")
+    restart.add_argument("alias")
+    restart.add_argument("--note", required=True)
+
+    abandon = subcommands.add_parser("abandon", help="Abandon a task.")
+    abandon.add_argument("alias")
+    abandon.add_argument("--note", required=True)
 
     trace = subcommands.add_parser("trace", help="Display a task trace.")
     trace.add_argument("alias")
@@ -430,6 +470,40 @@ def _dispatch(
     project = resolve_task_project(arguments.alias, registry)
     state_file = _state_file(paths, project)
     state = _read_state(state_file)
+    if arguments.command in {
+        "proposal",
+        "resume",
+        "rewind",
+        "restart",
+        "abandon",
+    }:
+        commands = RecoveryCommands(
+            project,
+            state_file,
+            state_file.parent / "events.jsonl",
+        )
+        if arguments.command == "proposal":
+            result = commands.proposal(
+                arguments.proposal_id,
+                arguments.proposal_command,
+            )
+        elif arguments.command == "resume":
+            result = commands.resume(
+                arguments.note,
+                arguments.checkpoint,
+                arguments.dirty_action,
+            )
+        elif arguments.command == "rewind":
+            result = commands.rewind(
+                arguments.note,
+                arguments.round,
+            )
+        elif arguments.command == "restart":
+            result = commands.restart(arguments.note)
+        else:
+            result = commands.abandon(arguments.note)
+        print(f"{project.alias}: {result.state}")
+        return
     if arguments.command == "show":
         visible = state if arguments.full else state.get("summary", state)
         print(json.dumps(visible, indent=2))
@@ -527,6 +601,7 @@ def main(argv: list[str] | None = None) -> None:
         ContractParseError,
         GateSummaryError,
         GateTransactionError,
+        RecoveryCommandError,
         ProductionRuntimeError,
         LockError,
         ProjectRegistryError,

@@ -317,3 +317,8 @@ Entry format:
 - Done: Added explicit retry and BLOCKED transitions, required-handler preflight, runtime RED/GREEN/review failure routing, persisted loop counts/history, and no-progress evidence (AC-100).
 - Decisions: Mixed or exhausted failure routes become BLOCKED with structured evidence; normal retries return only through explicit engine actions.
 - Commits: T061: add failure transition orchestration
+
+## T062 — 2026-12-21 — Accepted
+- Done: Exposed production proposal, resume, rewind, restart, and abandon CLI commands with required notes, journaled outcomes, state updates, archived branch history, and real final commits (AC-101).
+- Decisions: Recovery commands operate through one service over the registered project's persisted worktree/state and preserve branch history through tags rather than deletion.
+- Commits: T062: add production recovery CLI commands
