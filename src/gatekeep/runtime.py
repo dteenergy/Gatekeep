@@ -28,6 +28,7 @@ from gatekeep.projects import RegisteredProject
 from gatekeep.prompts import assemble_prompt, build_context_bundle
 from gatekeep.red_execution import RedExecutionError, RedExecutor
 from gatekeep.review_orchestration import orchestrate_review
+from gatekeep.blocked_workflow import BlockedWorkflow
 from gatekeep.tool_executor import ToolExecutor
 from gatekeep.workspace import TaskWorkspace, WorkspaceError
 
@@ -550,6 +551,16 @@ class ProductionRuntime:
             f"Complete {role} work for {self.task_id}.",
             placeholders,
         )
+        blocked = BlockedWorkflow(
+            self.repo,
+            self.state_file,
+            (
+                self.task_dir
+                / "rounds"
+                / str(self.round_number)
+                / "events.jsonl"
+            ),
+        )
         return ModelSession(
             endpoint=self.config.endpoint,
             model=role_config.model,
@@ -579,6 +590,29 @@ class ProductionRuntime:
                     shlex.split(self.config.target.test_command)
                 ),
                 test_timeout_s=role_config.timeout_s,
+                handlers={
+                    "raise_spec_question": lambda arguments: (
+                        self._blocked_result(
+                            blocked.handle_tool(
+                                role,
+                                "raise_spec_question",
+                                arguments,
+                            )
+                        )
+                    ),
+                    "object_to_test": lambda arguments: (
+                        self._blocked_result(
+                            blocked.handle_tool(
+                                role,
+                                "object_to_test",
+                                arguments,
+                            )
+                        )
+                    ),
+                    "propose_contract_edit": lambda arguments: (
+                        self._proposal_result(arguments)
+                    ),
+                },
             ),
             trace_file=(
                 self.task_dir
@@ -591,6 +625,62 @@ class ProductionRuntime:
             post=self.post,
             num_ctx=role_config.num_ctx,
             temperature=role_config.temperature,
+        )
+
+    @staticmethod
+    def _blocked_result(result: object) -> dict[str, object]:
+        """Serialize a blocked-workflow result to tool output."""
+        return {
+            "state": result.state,
+            "action": result.action,
+            "released_tests": list(result.released_tests),
+        }
+
+    def _proposal_result(
+        self,
+        arguments: Mapping[str, object],
+    ) -> dict[str, object]:
+        """Store one valid proposal without changing contracts."""
+        from gatekeep.proposals import propose_contract_edit, store_contract_proposal
+
+        proposal = propose_contract_edit(
+            file=str(arguments["file"]),
+            diff=str(arguments["diff"]),
+            reason=str(arguments["reason"]),
+            criterion_ids=tuple(
+                str(item) for item in arguments["criterion_ids"]
+            ),
+            known_criteria=self.criteria,
+            current_text=(
+                self._worktree() / str(arguments["file"])
+            ).read_text(encoding="utf-8"),
+        )
+        proposal_id = f"P-{len(tuple(self._proposal_files())) + 1:03d}"
+        stored = store_contract_proposal(
+            self._worktree() / self.config.git.audit_dir,
+            self.task_id,
+            self.round_number,
+            proposal_id,
+            proposal.file,
+            proposal.diff,
+            proposal.reason,
+            proposal.criterion_ids,
+        )
+        return {
+            "proposal_id": stored.proposal_id,
+            "status": stored.status,
+        }
+
+    def _proposal_files(self) -> tuple[Path, ...]:
+        """List this round's stored proposal files."""
+        return tuple(
+            (
+                self._worktree()
+                / self.config.git.audit_dir
+                / self.task_id
+                / f"round-{self.round_number}"
+                / "proposals"
+            ).glob("P-*.md")
         )
 
     def _persist_gate_fields(self) -> None:

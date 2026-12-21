@@ -322,3 +322,8 @@ Entry format:
 - Done: Exposed production proposal, resume, rewind, restart, and abandon CLI commands with required notes, journaled outcomes, state updates, archived branch history, and real final commits (AC-101).
 - Decisions: Recovery commands operate through one service over the registered project's persisted worktree/state and preserve branch history through tags rather than deletion.
 - Commits: T062: add production recovery CLI commands
+
+## T063 — 2026-12-21 — Accepted
+- Done: Connected production spec-question BLOCKED handling, upheld/silent test objections, changed-contract rebaseline resume, selective unfreeze, proposal storage, and separate human contract commits (AC-33, AC-34, AC-35, AC-59 to AC-65, AC-102).
+- Decisions: Model blocking tools persist human-visible deliverables and never edit contracts directly; proposal application is the only code path that commits human contract changes.
+- Commits: T063: add connected blocked and rebaseline workflow
