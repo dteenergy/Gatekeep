@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shlex
 import socket
+import signal
 import subprocess
 from typing import Callable, Mapping
 
@@ -31,6 +32,7 @@ from gatekeep.review_orchestration import orchestrate_review
 from gatekeep.blocked_workflow import BlockedWorkflow
 from gatekeep.tool_executor import ToolExecutor
 from gatekeep.workspace import TaskWorkspace, WorkspaceError
+from gatekeep.interruption import InterruptionController
 
 
 class RuntimeError(Exception):
@@ -124,6 +126,19 @@ class ProductionRuntime:
                 self.state_file,
                 handlers,
             )
+            interrupt_controller = InterruptionController(
+                self.state_file,
+                self.task_dir / "events.jsonl",
+                None,
+            )
+            self._interrupt_controller = interrupt_controller
+            interrupt_controller.current_step = (
+                self._read_state().get("state", "SELECT")
+            )
+            interrupt_controller.checkpoint = str(
+                self._read_state().get("checkpoint", "")
+            )
+            signal.signal(signal.SIGINT, interrupt_controller.signal)
             try:
                 result = orchestrator.run()
             except (
@@ -153,6 +168,8 @@ class ProductionRuntime:
         finally:
             if self.workspace is not None:
                 self.workspace.close()
+            if "interrupt_controller" in locals():
+                signal.signal(signal.SIGINT, signal.default_int_handler)
 
     def _select_handler(self, state: TaskState) -> str:
         del state
@@ -172,6 +189,10 @@ class ProductionRuntime:
         )
         branch = f"feature/{self.phase}-{self.task_id}-task"
         prepared = self.workspace.prepare(branch)
+        if hasattr(self, "_interrupt_controller"):
+            self._interrupt_controller.lock = self.workspace._lock
+            self._interrupt_controller.current_step = state.value
+            self._interrupt_controller.checkpoint = state.value
         self._persist(
             {
                 "branch": branch,

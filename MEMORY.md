@@ -327,3 +327,8 @@ Entry format:
 - Done: Connected production spec-question BLOCKED handling, upheld/silent test objections, changed-contract rebaseline resume, selective unfreeze, proposal storage, and separate human contract commits (AC-33, AC-34, AC-35, AC-59 to AC-65, AC-102).
 - Decisions: Model blocking tools persist human-visible deliverables and never edit contracts directly; proposal application is the only code path that commits human contract changes.
 - Commits: T063: add connected blocked and rebaseline workflow
+
+## T064 — 2026-12-21 — Accepted
+- Done: Added production SIGINT interruption persistence, checkpoint/current-step capture, partial-output discard metadata, lock release, signal restoration, and interruption reconstruction across all runtime states (AC-68, AC-71, AC-74, AC-103).
+- Decisions: The first and second SIGINT both request exit 130 in the testable controller; the first performs persisted interruption and cleanup, while the second avoids duplicating cleanup.
+- Commits: T064: add production interruption recovery
