@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
 import subprocess
 from typing import Iterable, Mapping
@@ -85,6 +86,7 @@ class RedExecutor:
                 text=True,
                 timeout=self.timeout_s,
                 shell=False,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             )
         except subprocess.TimeoutExpired as error:
             raise RedExecutionError(

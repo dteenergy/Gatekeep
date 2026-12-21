@@ -905,6 +905,7 @@ class ProductionRuntime:
             text=True,
             timeout=self.config.roles.implementer.timeout_s,
             shell=False,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
         return completed.returncode == 0
 

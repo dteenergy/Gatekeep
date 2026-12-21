@@ -147,6 +147,47 @@ def test_red_executor_freeze_hashes_are_worktree_relative_when_under_cwd(
 
 
 @pytest.mark.criterion("AC-95")
+def test_red_executor_does_not_write_pycache_into_worktree(
+    git_repo: Path,
+    tmp_path: Path,
+) -> None:
+    pkg = git_repo / "src" / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+    test_file = git_repo / "tests" / "test_pkg.py"
+    test_file.parent.mkdir()
+    test_file.write_text(
+        "import pytest\n"
+        "import sys\n"
+        "sys.path.insert(0, 'src')\n"
+        "import pkg\n\n"
+        "@pytest.mark.criterion('AC-1')\n"
+        "def test_pkg():\n"
+        "    assert pkg.VALUE == 2\n",
+        encoding="utf-8",
+    )
+    git(git_repo, "add", "src/pkg/__init__.py", "tests/test_pkg.py")
+    executor = RedExecutor(
+        worktree=git_repo,
+        test_command=(sys.executable, "-m", "pytest"),
+        test_paths=("tests/**",),
+        packet_criteria=("AC-1",),
+        timeout_s=30,
+    )
+
+    result = executor.run(
+        changed_paths=("tests/test_pkg.py",),
+        new_tests=("tests/test_pkg.py",),
+        preexisting_tests_passed=True,
+        criterion_tests={"AC-1": ("tests/test_pkg.py",)},
+        junit_xml=tmp_path / "red.xml",
+    )
+
+    assert result.passed is True
+    assert not list((git_repo / "src").rglob("*.pyc"))
+
+
+@pytest.mark.criterion("AC-95")
 def test_red_executor_rejects_collection_failure_and_keeps_scope(
     git_repo: Path,
     tmp_path: Path,

@@ -253,7 +253,7 @@ version = "0.1.0"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = [".", "src"]
 testpaths = ["tests"]
 markers = ["criterion: SPEC acceptance criterion traceability"]
 ```
@@ -263,10 +263,21 @@ mkdir -p src/your_package tests
 touch src/your_package/__init__.py
 ```
 
-Without `pythonpath = ["src"]` (or an editable install in the test environment),
+Also commit a `.gitignore` excluding Python bytecode and test caches so test
+runs never leave untracked artifacts in the worktree:
+
+```gitignore
+__pycache__/
+*.py[cod]
+.pytest_cache/
+```
+
+Without `pythonpath` configured (or an editable install in the test environment),
 `pytest` will fail to import modules under `src/` during GREEN verification even
 when the Implementer writes the code to the right path, and the Implementer may
-fall back to invalid workarounds during RED.
+fall back to invalid workarounds during RED. Gatekeep also sets
+`PYTHONDONTWRITEBYTECODE=1` when running tests to avoid polluting worktrees with
+`.pyc` files.
 
 ## 6. Register a Project
 

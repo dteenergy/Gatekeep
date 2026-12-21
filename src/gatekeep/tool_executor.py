@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fnmatch import fnmatch
+import os
 from pathlib import Path
 import subprocess
 from typing import Callable, Mapping
@@ -239,6 +240,7 @@ class ToolExecutor:
                 text=True,
                 timeout=self.test_timeout_s,
                 shell=False,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             )
         except subprocess.TimeoutExpired as error:
             raise ToolExecutionError(
