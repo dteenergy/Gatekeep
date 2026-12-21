@@ -151,6 +151,8 @@ Required TODO line elements **[SPEC-PROPOSED, adapt to existing conventions]**:
 
 - **AC-17** Before each request, Gatekeep shall estimate the prompt token count and refuse to send it if it exceeds the role's `num_ctx` minus a reserved output budget, stopping the step with error `CONTEXT_OVERFLOW`.
 - **AC-18** Transport errors and timeouts shall be retried up to 2 times with backoff, then fail the step.
+- **AC-105** Before every production model request (including multi-turn retries and growing tool histories), `ModelSession` shall validate the serialized request prompt size against the role's configured `num_ctx` minus the reserved output budget via `prompt_guard`, refusing oversized requests with `CONTEXT_OVERFLOW` before any HTTP call is sent. Prompt token estimation shall compute UTF-8 byte length without allocating a full duplicate byte copy of the prompt string in memory. **[SPEC-PROPOSED]**
+- **AC-106** Production model transport shall reuse a pooled `httpx.Client` across turns within a session and close it deterministically on exit, apply the configured request/session timeout instead of a hardcoded timeout, and retry `httpx` transport errors and timeouts (`httpx.TimeoutException`, `httpx.ConnectError`, `httpx.TransportError`) in addition to standard socket/OS errors up to 2 times with backoff. **[SPEC-PROPOSED]**
 
 ### 6.2 Agent runner
 
@@ -161,6 +163,7 @@ The runner executes a tool loop for one role: send messages → receive tool cal
 - **AC-21** The step fails with `MAX_TURNS` or `TIMEOUT` when the role's `max_turns` or `timeout_s` is exceeded.
 - **AC-22** Plain text output from a model shall never be used as a deliverable. Deliverables are accepted only through terminal tools (`submit_instructions`, `submit_done`, `submit_report`, etc.).
 - **AC-23** Every request, response, tool call, tool result, token count and duration shall be appended to the round's `trace.jsonl`.
+- **AC-107** `ModelSession` shall write incremental trace entries to `trace.jsonl` so trace file size scales linearly ($O(T)$) with the number of turns rather than duplicating full prior conversation history and tool schemas on every turn (recording initial system messages and tool definitions once, and per-turn delta messages thereafter). Every response trace entry shall record normalized `prompt_tokens`, `completion_tokens`, and `total_tokens` (extracted from endpoint `usage` when present, or `null` when absent) alongside monotonic `duration_ms`. **[SPEC-PROPOSED]**
 
 ### 6.3 Role prompts
 
@@ -437,6 +440,7 @@ Side states: BLOCKED, AWAIT_CONTRACTS, REBASELINE, INTERRUPTED, ABANDONED, SUPER
 - **AC-102** A production `raise_spec_question`, upheld test objection, BLOCKED resume with changed contracts, or applied/rejected/deferred proposal shall enter the correct persisted workflow: BLOCKED evidence shall be shown; human contract changes shall be committed separately; rebaseline shall compute and persist impact; selective unfreeze shall apply; REBASELINE/INSTRUCT/RED/GREEN/SUPERSEDED continuation shall be selected from the impact result; and the final gate shall include the contract diff and impact report. **[SPEC-PROPOSED]**
 - **AC-103** A production SIGINT, timeout, process death, or explicit interruption shall persist `INTERRUPTED` with the last checkpoint and release the repository lock. Resume shall reconstruct the interrupted state, re-run any incomplete model step from the checkpoint after discarding partial output, and skip completed external gate/recovery side effects. Termination at every persisted transition and each ACCEPTING step shall produce the same final repository state as an uninterrupted run. **[SPEC-PROPOSED]**
 - **AC-104** The final acceptance suite shall execute a production-path matrix covering: normal accept, reject/rework, RED retry and block, GREEN retry and block, invalid-review retry and block, spec-gap BLOCKED, rebaseline, proposal apply/reject/defer, resume, rewind, restart, abandon, interruption at every transition, and interruption at every accept substep. The suite shall assert state, Git history, branch/worktree state, contract files, audit artifacts, and remote non-push behavior; a component-only or helper-only test does not satisfy this criterion. **[SPEC-PROPOSED]**
+- **AC-109** The end-to-end three-role orchestration test (AC-99) and production acceptance suite shall pass with zero failures, and Gatekeep's test suite shall include automated conformance and scaling regression tests covering `ModelSession` `CONTEXT_OVERFLOW` enforcement, `httpx` pooling/timeout/retry handling, $O(T)$ trace growth with normalized token counts, $O(N)$ journal append scaling, and single-atomic fsynced state transitions. **[SPEC-PROPOSED]**
 
 ### 8.2 Instruction packet
 
@@ -617,6 +621,7 @@ notes: "..."
 - **AC-66** `state.json` shall never be observed partially written.
 - **AC-67** Checkpoint refs shall not appear in branch history and shall not be pushed.
 - **AC-90** Before a run starts or resumes, Gatekeep shall validate `registry.json`, project state, task state, events, and evidence as syntactically valid and schema-compatible data. Persisted state shall include a schema version. Invalid, truncated, or unsupported-version state shall fail closed with the affected path and reason; Gatekeep shall not modify that file, start a model request, or execute a state transition. **[SPEC-PROPOSED]**
+- **AC-108** `TaskJournal.append` shall validate only the incoming event record on append (full-file validation remains at run start/resume per AC-90) so appending $N$ events runs in $O(N)$ time rather than $O(N^2)$. `Orchestrator` and `TaskStateStore` shall persist each state transition together with task metadata in a single atomic write-temp, `os.fsync`, and rename operation, eliminating any crash window where `state.json` lacks task metadata and eliminating redundant double-reads or double-writes per transition. **[SPEC-PROPOSED]**
 
 ### 13.2 Interruption
 
@@ -734,6 +739,11 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-19 | Connected BLOCKED, proposal, and rebaseline production workflow | AC-102 |
 | S-20 | End-to-end interruption and side-effect recovery parity | AC-103 |
 | S-21 | PRD-complete production acceptance matrix | AC-104 |
+| S-22 | Production `ModelSession` prompt-size guard and linear-memory estimation | AC-105 |
+| S-23 | Pooled `httpx.Client` transport, configured timeouts, and `httpx` retries | AC-106 |
+| S-24 | Incremental $O(T)$ trace format and normalized token-count fields | AC-107 |
+| S-25 | $O(1)$ journal appends and single-atomic fsynced state transitions | AC-108 |
+| S-26 | End-to-end three-role regression fix and performance conformance suite | AC-109 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -742,7 +752,7 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-1, FR-2 | AC-6, AC-7, AC-8 |
 | FR-3 | AC-9 to AC-12 |
 | FR-4, FR-5 | AC-13 to AC-16 |
-| FR-6 | AC-27, AC-28 |
+| FR-6 | AC-27, AC-28, AC-106, AC-109 |
 | FR-7, FR-8 | AC-37, AC-38 |
 | FR-9 | AC-39 |
 | FR-10 | AC-36, AC-40 |
@@ -759,13 +769,13 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-25 | AC-24, AC-26 |
 | FR-26 | AC-50, AC-52 to AC-54 |
 | FR-27 to FR-30 | AC-59 to AC-65 |
-| FR-31 to FR-35 | AC-66 to AC-74, AC-90, AC-91 |
+| FR-31 to FR-35 | AC-66 to AC-74, AC-90, AC-91, AC-108 |
 | FR-36 to FR-39 | AC-76 to AC-80 |
 | FR-40, FR-41 | AC-1, AC-2, AC-89 |
-| FR-42, FR-43 | AC-3 to AC-5, AC-17 |
-| FR-44, FR-45 | AC-23, AC-87, §16 |
-| FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88 |
-| FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99, AC-100, AC-101, AC-103, AC-104 |
+| FR-42, FR-43 | AC-3 to AC-5, AC-17, AC-105, AC-106 |
+| FR-44, FR-45 | AC-23, AC-87, AC-107, §16 |
+| FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88, AC-105 |
+| FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99, AC-100, AC-101, AC-103, AC-104, AC-108, AC-109 |
 | FR-7 to FR-10 | AC-94, AC-95, AC-100, AC-104 |
 | FR-14 | AC-96, AC-100, AC-104 |
 | FR-15, FR-16 | AC-30 to AC-35, AC-100, AC-102, AC-104 |

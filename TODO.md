@@ -98,3 +98,11 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T063 Connected BLOCKED, objection, proposal, and rebaseline workflow — AC-102 — depends: T012, T013, T021, T033, T059, T061
 - [x] T064 Interruption and side-effect recovery parity — AC-103 — depends: T029, T057, T058, T062
 - [x] T065 PRD-complete production acceptance matrix — AC-104 — depends: T061, T062, T063, T064
+
+## Phase10 — Performance, durability, and runtime conformance
+
+- [ ] T066 Wire prompt-size guard into ModelSession and eliminate duplicate byte allocation — AC-17, AC-105 — depends: T036, T051
+- [ ] T067 Pooled httpx transport, configured timeouts, and httpx retry handling — AC-18, AC-106 — depends: T035, T051
+- [ ] T068 Linear-growth incremental traces and normalized token-count fields — AC-23, AC-107 — depends: T037, T051
+- [ ] T069 O(1) journal appends and single-atomic fsynced state transitions — AC-66, AC-90, AC-108 — depends: T027, T047, T052
+- [ ] T070 Fix end-to-end three-role orchestration regression and add performance conformance tests — AC-99, AC-105, AC-106, AC-107, AC-108, AC-109 — depends: T060, T065, T066, T067, T068, T069
