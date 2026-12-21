@@ -357,3 +357,8 @@ Entry format:
 - Done: Replaced per-append full-file JSONL re-parsing in `TaskJournal.append` with O(1) incoming-record validation and an unbuffered `O_APPEND` file descriptor; eliminated redundant double-reads in `validated_mapping`/`TaskStateStore.write`; and merged task metadata into `TaskEngine.advance`/`_persist` so `Orchestrator` persists each transition + metadata in a single atomic write-temp + `os.fsync` + rename operation (AC-66, AC-90, AC-108).
 - Decisions: Full-file `events.jsonl` validation remains at run start/resume per AC-90 while `TaskJournal` validates only the incoming event on append; `ConfigSnapshot.write` also fsyncs before atomic replace.
 - Commits: T069: make journal appends O(1) and state transitions single-atomic fsynced
+
+## T070 — 2026-12-21 — Accepted
+- Done: Fixed `test_run_drives_three_roles_to_gate_and_accepts` (AC-99) by adding `resolve_test_command` in `src/gatekeep/runtime.py` to fall back to `Path(sys.executable).parent` when a configured bare test executable (such as `pytest`) is not on `PATH`; added `tests/test_performance_conformance.py` covering AC-109 and verified the entire 430-test suite passes with zero failures (AC-99, AC-105 to AC-109).
+- Decisions: `shutil.which` is checked first so an explicit `PATH` override still wins; fallback uses `Path(sys.executable).parent` without `.resolve()` so virtualenv symlinks stay inside the active venv's `bin/` directory.
+- Commits: T070: resolve test_command from active Python bin and add AC-109 conformance tests

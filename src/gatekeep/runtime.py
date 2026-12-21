@@ -3,11 +3,14 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
+import shutil
 import socket
 import signal
 import subprocess
+import sys
 from typing import Callable, Mapping
 
 import httpx
@@ -37,6 +40,22 @@ from gatekeep.interruption import InterruptionController
 
 class RuntimeError(Exception):
     """Raised when production task orchestration cannot continue."""
+
+
+def resolve_test_command(command: str) -> tuple[str, ...]:
+    """Split a configured test command and fall back to sys.executable's bin dir."""
+    parts = tuple(shlex.split(command))
+    if not parts:
+        return ()
+    executable, *rest = parts
+    has_sep = os.sep in executable or (
+        os.altsep is not None and os.altsep in executable
+    )
+    if not has_sep and shutil.which(executable) is None:
+        candidate = Path(sys.executable).parent / executable
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return (str(candidate), *rest)
+    return parts
 
 
 @dataclass(frozen=True)
@@ -254,7 +273,7 @@ class ProductionRuntime:
         try:
             red = RedExecutor(
                 worktree,
-                tuple(shlex.split(self.config.target.test_command)),
+                resolve_test_command(self.config.target.test_command),
                 tuple(self.config.target.test_paths),
                 self.criteria,
                 self.config.roles.implementer.timeout_s,
@@ -315,7 +334,7 @@ class ProductionRuntime:
         try:
             green = GreenExecutor(
                 worktree,
-                tuple(shlex.split(self.config.target.test_command)),
+                resolve_test_command(self.config.target.test_command),
                 tuple(state.get(
                     "write_paths",
                     self.config.target.write_paths.implementer,
@@ -607,8 +626,8 @@ class ProductionRuntime:
                     self._read_state().get("freeze_hashes", {})
                 ),
                 evidence=self._read_state(),
-                test_command=tuple(
-                    shlex.split(self.config.target.test_command)
+                test_command=resolve_test_command(
+                    self.config.target.test_command
                 ),
                 test_timeout_s=role_config.timeout_s,
                 handlers={
@@ -830,7 +849,7 @@ class ProductionRuntime:
             return True
         completed = subprocess.run(
             [
-                *shlex.split(self.config.target.test_command),
+                *resolve_test_command(self.config.target.test_command),
                 *self.preexisting_tests,
                 f"--junitxml={round_dir / 'preexisting-red.xml'}",
             ],
