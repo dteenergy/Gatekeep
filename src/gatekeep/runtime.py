@@ -61,7 +61,7 @@ class ProductionRuntime:
         self.project = project
         self.paths = paths
         self.config = config
-        self.post = post or _http_post
+        self.post = post
         self.repo = Path(project.path)
         self.state_file = (
             paths.projects_dir / project.project_id / "state.json"
@@ -646,6 +646,10 @@ class ProductionRuntime:
             post=self.post,
             num_ctx=role_config.num_ctx,
             temperature=role_config.temperature,
+            request_timeout_s=min(
+                self.config.request_timeout_s,
+                role_config.timeout_s,
+            ),
         )
 
     @staticmethod
@@ -943,10 +947,10 @@ def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
 def _http_post(
     url: str,
     payload: dict[str, object],
+    timeout_s: float = 600.0,
 ) -> object:
     """Send one loopback OpenAI-compatible HTTP request."""
-    return httpx.post(
-        url,
-        json=payload,
-        timeout=30,
-    ).raise_for_status().json()
+    from gatekeep.model_client import HttpModelTransport
+
+    with HttpModelTransport(timeout_s=timeout_s) as transport:
+        return transport(url, payload)

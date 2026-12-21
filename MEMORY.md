@@ -342,3 +342,8 @@ Entry format:
 - Done: Wired `validate_prompt_size` into `ModelSession.run` before every model turn (refusing oversized initial prompts and growing multi-turn histories with `CONTEXT_OVERFLOW` before HTTP dispatch) and replaced full-string UTF-8 encoding in `estimate_prompt_tokens` with an ASCII fast path plus chunked UTF-8 counting (AC-17, AC-105).
 - Decisions: Default reserved output budget is `min(1024, max(0, num_ctx // 4))` when not explicitly supplied; overflow errors are traced and raised as `ModelSessionError` before any network call.
 - Commits: T066: wire prompt-size guard into ModelSession and avoid full byte copy
+
+## T067 — 2026-12-21 — Accepted
+- Done: Added `HttpModelTransport` with pooled `httpx.Client` reuse and deterministic `close()`, wired configured `request_timeout_s`/role `timeout_s` into `ModelSession` and `ProductionRuntime` (removing the hardcoded 30s timeout), and expanded `send_chat` and `ModelSession._post_with_retries` to retry `httpx.TimeoutException`, `httpx.ConnectError`, and `httpx.TransportError` with backoff (AC-18, AC-106).
+- Decisions: `ModelSession` owns and closes its `HttpModelTransport` in a `finally` block whenever no custom `post` callable is injected; `ProductionRuntime` passes `min(config.request_timeout_s, role_config.timeout_s)`.
+- Commits: T067: add pooled httpx transport, configured timeouts, and httpx retries

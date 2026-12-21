@@ -5,9 +5,75 @@ import json
 from typing import Callable, Iterable, Mapping
 import time
 
+import httpx
+
 
 class ModelClientError(Exception):
     """Raised when a model request fails permanently."""
+
+
+RETRYABLE_TRANSPORT_ERRORS = (
+    TimeoutError,
+    ConnectionError,
+    OSError,
+    httpx.TimeoutException,
+    httpx.ConnectError,
+    httpx.TransportError,
+)
+
+
+class HttpModelTransport:
+    """Pooled HTTP transport for OpenAI-compatible local model endpoints."""
+
+    def __init__(
+        self,
+        timeout_s: float,
+        client: httpx.Client | None = None,
+    ) -> None:
+        """Initialize a pooled HTTP transport with an explicit timeout."""
+        self.timeout_s = float(timeout_s)
+        self._owns_client = client is None
+        self._client = (
+            client
+            if client is not None
+            else httpx.Client(timeout=self.timeout_s)
+        )
+        self.closed = False
+
+    def __call__(
+        self,
+        url: str,
+        payload: dict[str, object],
+    ) -> object:
+        """Send one JSON POST request over the pooled HTTP client."""
+        response = self._client.post(
+            url,
+            json=payload,
+            timeout=self.timeout_s,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def close(self) -> None:
+        """Close the owned HTTP client deterministically."""
+        if self.closed:
+            return
+        if self._owns_client:
+            self._client.close()
+        self.closed = True
+
+    def __enter__(self) -> "HttpModelTransport":
+        """Enter the transport context."""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: object,
+        exc_value: object,
+        traceback: object,
+    ) -> None:
+        """Close the transport when leaving the context."""
+        self.close()
 
 
 @dataclass(frozen=True)
@@ -70,7 +136,7 @@ def send_chat(
             )
         except ModelClientError:
             raise
-        except (TimeoutError, ConnectionError, OSError) as error:
+        except RETRYABLE_TRANSPORT_ERRORS as error:
             if attempt == 2:
                 raise ModelClientError(
                     "model request failed after 3 attempts"

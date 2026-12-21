@@ -6,7 +6,11 @@ from pathlib import Path
 import time
 from typing import Callable, Mapping
 
-from gatekeep.model_client import build_chat_payload
+from gatekeep.model_client import (
+    HttpModelTransport,
+    RETRYABLE_TRANSPORT_ERRORS,
+    build_chat_payload,
+)
 from gatekeep.prompt_guard import PromptGuardError, validate_prompt_size
 from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
 
@@ -36,11 +40,12 @@ class ModelSession:
         trace_file: Path,
         max_turns: int,
         timeout_s: int,
-        post: Callable[[str, dict[str, object]], object],
+        post: Callable[[str, dict[str, object]], object] | None = None,
         num_ctx: int = 32768,
         temperature: float = 0.0,
         sleep: Callable[[float], None] = time.sleep,
         reserved_output_tokens: int | None = None,
+        request_timeout_s: float | None = None,
     ) -> None:
         """Initialize one bounded model session."""
         self.endpoint = endpoint
@@ -56,6 +61,7 @@ class ModelSession:
         self.temperature = temperature
         self.sleep = sleep
         self.reserved_output_tokens = reserved_output_tokens
+        self.request_timeout_s = request_timeout_s
 
     def run(self) -> ModelSessionResult:
         """Execute the production model/tool loop."""
@@ -71,7 +77,40 @@ class ModelSession:
             dict(message) for message in self.messages
         ]
         self.trace_file.parent.mkdir(parents=True, exist_ok=True)
+        owned_transport: HttpModelTransport | None = None
+        if self.post is None:
+            effective_timeout = (
+                self.request_timeout_s
+                if self.request_timeout_s is not None
+                else float(self.timeout_s)
+            )
+            owned_transport = HttpModelTransport(timeout_s=effective_timeout)
+            post_fn: Callable[[str, dict[str, object]], object] = owned_transport
+        else:
+            post_fn = self.post
 
+        try:
+            return self._run_loop(
+                started=started,
+                malformed_streak=malformed_streak,
+                turns=turns,
+                messages=messages,
+                post_fn=post_fn,
+            )
+        finally:
+            if owned_transport is not None:
+                owned_transport.close()
+
+    def _run_loop(
+        self,
+        *,
+        started: float,
+        malformed_streak: int,
+        turns: int,
+        messages: list[dict[str, object]],
+        post_fn: Callable[[str, dict[str, object]], object],
+    ) -> ModelSessionResult:
+        """Execute bounded model turns using the active transport."""
         while True:
             if turns >= self.max_turns:
                 self._fail("MAX_TURNS")
@@ -114,7 +153,7 @@ class ModelSession:
                     "duration_ms": 0,
                 }
             )
-            raw = self._post_with_retries(payload)
+            raw = self._post_with_retries(payload, post_fn)
 
             duration_ms = int(
                 (time.monotonic() - request_started) * 1000
@@ -281,14 +320,18 @@ class ModelSession:
     def _post_with_retries(
         self,
         payload: dict[str, object],
+        post_fn: Callable[[str, dict[str, object]], object] | None = None,
     ) -> object:
         """Send one model turn with two transport retries."""
         url = f"{self.endpoint.rstrip('/')}/chat/completions"
         delays = (0.25, 0.5)
+        sender = post_fn if post_fn is not None else self.post
+        if sender is None:
+            raise ModelSessionError("model transport is not configured")
         for attempt in range(3):
             try:
-                return self.post(url, payload)
-            except (TimeoutError, ConnectionError, OSError) as error:
+                return sender(url, payload)
+            except RETRYABLE_TRANSPORT_ERRORS as error:
                 if attempt == 2:
                     raise ModelSessionError(
                         "model request failed after 3 attempts"

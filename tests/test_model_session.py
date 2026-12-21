@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
+import httpx
 import pytest
 
 from gatekeep.model_session import ModelSession, ModelSessionError
@@ -373,3 +374,117 @@ def test_session_refuses_growing_multi_turn_history_before_second_request(
         session.run()
 
     assert post_calls == 1
+
+
+@pytest.mark.criterion("AC-18")
+@pytest.mark.criterion("AC-106")
+def test_session_retries_httpx_transport_errors_and_timeouts(
+    executor: ToolExecutor,
+    tmp_path: Path,
+) -> None:
+    errors = iter(
+        (
+            httpx.ReadTimeout("slow local model"),
+            httpx.ConnectError("connection reset"),
+        )
+    )
+    attempts = 0
+    sleeps: list[float] = []
+
+    def post(url: str, payload: dict[str, object]) -> object:
+        nonlocal attempts
+        attempts += 1
+        try:
+            raise next(errors)
+        except StopIteration:
+            return response("submit_done", {"stage": "RED"})
+
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Write RED tests"},),
+        tools=(),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=2,
+        timeout_s=10,
+        post=post,
+        sleep=sleeps.append,
+    )
+
+    result = session.run()
+
+    assert result.turns == 1
+    assert attempts == 3
+    assert sleeps == [0.25, 0.5]
+
+
+@pytest.mark.criterion("AC-106")
+def test_session_uses_pooled_httpx_client_with_configured_timeout_and_closes(
+    executor: ToolExecutor,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[object] = []
+    scripted = iter(
+        (
+            response("read_file", {"path": "tests/test_app.py"}, "call-1"),
+            response("submit_done", {"stage": "RED"}, "call-2"),
+        )
+    )
+
+    class FakeResponse:
+        def __init__(self, body: dict[str, object]) -> None:
+            self._body = body
+
+        def raise_for_status(self) -> "FakeResponse":
+            return self
+
+        def json(self) -> dict[str, object]:
+            return self._body
+
+    class FakeClient:
+        def __init__(self, *, timeout: float) -> None:
+            self.timeout = timeout
+            self.timeouts: list[float] = []
+            self.closed = False
+            created.append(self)
+
+        def post(
+            self,
+            url: str,
+            *,
+            json: dict[str, object],
+            timeout: float,
+        ) -> FakeResponse:
+            self.timeouts.append(timeout)
+            return FakeResponse(next(scripted))
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Write RED tests"},),
+        tools=(
+            {"type": "function", "function": {"name": "read_file"}},
+            {"type": "function", "function": {"name": "submit_done"}},
+        ),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=5,
+        timeout_s=120,
+        request_timeout_s=240,
+    )
+
+    result = session.run()
+
+    assert result.turns == 2
+    assert len(created) == 1
+    client = created[0]
+    assert client.timeout == 240.0
+    assert client.timeouts == [240.0, 240.0]
+    assert client.closed is True
