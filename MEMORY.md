@@ -347,3 +347,8 @@ Entry format:
 - Done: Added `HttpModelTransport` with pooled `httpx.Client` reuse and deterministic `close()`, wired configured `request_timeout_s`/role `timeout_s` into `ModelSession` and `ProductionRuntime` (removing the hardcoded 30s timeout), and expanded `send_chat` and `ModelSession._post_with_retries` to retry `httpx.TimeoutException`, `httpx.ConnectError`, and `httpx.TransportError` with backoff (AC-18, AC-106).
 - Decisions: `ModelSession` owns and closes its `HttpModelTransport` in a `finally` block whenever no custom `post` callable is injected; `ProductionRuntime` passes `min(config.request_timeout_s, role_config.timeout_s)`.
 - Commits: T067: add pooled httpx transport, configured timeouts, and httpx retries
+
+## T068 — 2026-12-21 — Accepted
+- Done: Changed `ModelSession` request tracing to write initial `messages` and `tools` on turn 1 and `delta_messages` only on subsequent turns for $O(T)$ trace growth, and added normalized `prompt_tokens`, `completion_tokens`, and `total_tokens` fields (integer or `null`) on every `response` trace entry alongside monotonic `duration_ms` (AC-23, AC-107).
+- Decisions: Non-integer or boolean `usage` values normalize to `None` so trace schemas stay uniform even when local endpoints omit `usage`.
+- Commits: T068: write incremental O(T) traces with normalized token counts

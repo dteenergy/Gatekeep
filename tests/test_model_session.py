@@ -488,3 +488,145 @@ def test_session_uses_pooled_httpx_client_with_configured_timeout_and_closes(
     assert client.timeout == 240.0
     assert client.timeouts == [240.0, 240.0]
     assert client.closed is True
+
+
+@pytest.mark.criterion("AC-23")
+@pytest.mark.criterion("AC-107")
+def test_session_trace_scales_linearly_without_duplicating_history_or_tools(
+    executor: ToolExecutor,
+    tmp_path: Path,
+) -> None:
+    def run_turns(total_turns: int, trace_path: Path) -> int:
+        turn = 0
+
+        def post(url: str, payload: dict[str, object]) -> object:
+            nonlocal turn
+            turn += 1
+            if turn == total_turns:
+                return response("submit_done", {"stage": "RED"}, f"c-{turn}")
+            return response(
+                "read_file",
+                {"path": "tests/test_app.py"},
+                f"c-{turn}",
+            )
+
+        session = ModelSession(
+            endpoint="http://localhost:11434/v1",
+            model="implementer",
+            messages=(
+                {"role": "system", "content": "S" * 10000},
+                {"role": "user", "content": "Write RED tests"},
+            ),
+            tools=(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "description": "D" * 2000,
+                    },
+                },
+                {"type": "function", "function": {"name": "submit_done"}},
+            ),
+            executor=executor,
+            trace_file=trace_path,
+            max_turns=total_turns + 1,
+            timeout_s=30,
+            post=post,
+            num_ctx=131072,
+        )
+        result = session.run()
+        assert result.turns == total_turns
+        return trace_path.stat().st_size
+
+    trace_10 = tmp_path / "trace10.jsonl"
+    trace_30 = tmp_path / "trace30.jsonl"
+    size_10 = run_turns(10, trace_10)
+    size_30 = run_turns(30, trace_30)
+
+    assert size_30 < size_10 * 3.5
+
+    entries = [
+        json.loads(line)
+        for line in trace_10.read_text(encoding="utf-8").splitlines()
+    ]
+    requests = [entry for entry in entries if entry["kind"] == "request"]
+    assert len(requests) == 10
+    assert "tools" in requests[0]
+    assert "messages" in requests[0]
+    for later in requests[1:]:
+        assert "tools" not in later
+        assert "delta_messages" in later
+        assert "S" * 10000 not in json.dumps(later)
+
+
+@pytest.mark.criterion("AC-23")
+@pytest.mark.criterion("AC-107")
+def test_session_response_trace_records_normalized_token_counts_from_usage(
+    executor: ToolExecutor,
+    tmp_path: Path,
+) -> None:
+    resp = response("submit_done", {"stage": "RED"})
+    resp["usage"] = {
+        "prompt_tokens": 120,
+        "completion_tokens": 35,
+        "total_tokens": 155,
+    }
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Write RED tests"},),
+        tools=(),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=2,
+        timeout_s=10,
+        post=lambda url, payload: resp,
+    )
+
+    session.run()
+
+    entries = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text().splitlines()
+    ]
+    responses = [entry for entry in entries if entry["kind"] == "response"]
+    assert len(responses) == 1
+    assert responses[0]["prompt_tokens"] == 120
+    assert responses[0]["completion_tokens"] == 35
+    assert responses[0]["total_tokens"] == 155
+    assert isinstance(responses[0]["duration_ms"], int)
+    assert responses[0]["duration_ms"] >= 0
+
+
+@pytest.mark.criterion("AC-23")
+@pytest.mark.criterion("AC-107")
+def test_session_response_trace_records_null_token_counts_when_usage_absent(
+    executor: ToolExecutor,
+    tmp_path: Path,
+) -> None:
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Write RED tests"},),
+        tools=(),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=2,
+        timeout_s=10,
+        post=lambda url, payload: response("submit_done", {"stage": "RED"}),
+    )
+
+    session.run()
+
+    entries = [
+        json.loads(line)
+        for line in (tmp_path / "trace.jsonl").read_text().splitlines()
+    ]
+    responses = [entry for entry in entries if entry["kind"] == "response"]
+    assert len(responses) == 1
+    assert "prompt_tokens" in responses[0]
+    assert "completion_tokens" in responses[0]
+    assert "total_tokens" in responses[0]
+    assert responses[0]["prompt_tokens"] is None
+    assert responses[0]["completion_tokens"] is None
+    assert responses[0]["total_tokens"] is None

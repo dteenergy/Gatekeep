@@ -111,6 +111,7 @@ class ModelSession:
         post_fn: Callable[[str, dict[str, object]], object],
     ) -> ModelSessionResult:
         """Execute bounded model turns using the active transport."""
+        traced_message_count = 0
         while True:
             if turns >= self.max_turns:
                 self._fail("MAX_TURNS")
@@ -146,22 +147,47 @@ class ModelSession:
                 )
             except PromptGuardError as error:
                 self._fail(str(error))
-            self._trace(
-                {
-                    "kind": "request",
-                    "payload": payload,
-                    "duration_ms": 0,
-                }
-            )
+            if turns == 1:
+                self._trace(
+                    {
+                        "kind": "request",
+                        "turn": turns,
+                        "model": self.model,
+                        "messages": list(messages),
+                        "tools": list(self.tools),
+                        "temperature": self.temperature,
+                        "options": {"num_ctx": self.num_ctx},
+                        "duration_ms": 0,
+                    }
+                )
+            else:
+                self._trace(
+                    {
+                        "kind": "request",
+                        "turn": turns,
+                        "model": self.model,
+                        "delta_messages": list(
+                            messages[traced_message_count:]
+                        ),
+                        "message_count": len(messages),
+                        "duration_ms": 0,
+                    }
+                )
+            traced_message_count = len(messages)
             raw = self._post_with_retries(payload, post_fn)
 
             duration_ms = int(
                 (time.monotonic() - request_started) * 1000
             )
+            usage = self._extract_token_usage(raw)
             self._trace(
                 {
                     "kind": "response",
+                    "turn": turns,
                     "response": raw,
+                    "prompt_tokens": usage["prompt_tokens"],
+                    "completion_tokens": usage["completion_tokens"],
+                    "total_tokens": usage["total_tokens"],
                     "duration_ms": duration_ms,
                 }
             )
@@ -369,6 +395,25 @@ class ModelSession:
         if isinstance(value, Mapping) and isinstance(value.get("id"), str):
             return str(value["id"])
         return "malformed-call"
+
+    @staticmethod
+    def _extract_token_usage(raw: object) -> dict[str, int | None]:
+        """Extract normalized integer token counts from an OpenAI response."""
+        normalized: dict[str, int | None] = {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+        }
+        if not isinstance(raw, Mapping):
+            return normalized
+        usage = raw.get("usage")
+        if not isinstance(usage, Mapping):
+            return normalized
+        for key in normalized:
+            value = usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool):
+                normalized[key] = value
+        return normalized
 
     def _trace(self, entry: Mapping[str, object]) -> None:
         """Append one JSONL trace entry."""
