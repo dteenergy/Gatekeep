@@ -352,3 +352,8 @@ Entry format:
 - Done: Changed `ModelSession` request tracing to write initial `messages` and `tools` on turn 1 and `delta_messages` only on subsequent turns for $O(T)$ trace growth, and added normalized `prompt_tokens`, `completion_tokens`, and `total_tokens` fields (integer or `null`) on every `response` trace entry alongside monotonic `duration_ms` (AC-23, AC-107).
 - Decisions: Non-integer or boolean `usage` values normalize to `None` so trace schemas stay uniform even when local endpoints omit `usage`.
 - Commits: T068: write incremental O(T) traces with normalized token counts
+
+## T069 — 2026-12-21 — Accepted
+- Done: Replaced per-append full-file JSONL re-parsing in `TaskJournal.append` with O(1) incoming-record validation and an unbuffered `O_APPEND` file descriptor; eliminated redundant double-reads in `validated_mapping`/`TaskStateStore.write`; and merged task metadata into `TaskEngine.advance`/`_persist` so `Orchestrator` persists each transition + metadata in a single atomic write-temp + `os.fsync` + rename operation (AC-66, AC-90, AC-108).
+- Decisions: Full-file `events.jsonl` validation remains at run start/resume per AC-90 while `TaskJournal` validates only the incoming event on append; `ConfigSnapshot.write` also fsyncs before atomic replace.
+- Commits: T069: make journal appends O(1) and state transitions single-atomic fsynced

@@ -147,13 +147,27 @@ def validate_persisted_path(path: Path, store_kind: str) -> None:
 
 
 def validated_mapping(path: Path, store_kind: str) -> dict[str, object]:
-    """Validate and return one persisted JSON or YAML mapping."""
-    validate_persisted_path(path, store_kind)
+    """Validate and return one persisted JSON or YAML mapping in one read."""
+    persisted = Path(path)
+    if store_kind not in REQUIRED_FIELDS:
+        raise StateValidationError(
+            f"{persisted}: unknown store kind {store_kind}"
+        )
+    if not persisted.is_file():
+        raise StateValidationError(
+            f"{persisted}: persisted file not found"
+        )
     if store_kind == "project":
-        with Path(path).open("r", encoding="utf-8") as stream:
-            loaded = yaml.safe_load(stream)
+        try:
+            with persisted.open("r", encoding="utf-8") as stream:
+                loaded = yaml.safe_load(stream)
+        except (OSError, yaml.YAMLError) as error:
+            raise StateValidationError(
+                f"{persisted}: invalid YAML: {error}"
+            ) from error
     else:
-        loaded = _load_json(Path(path))
+        loaded = _load_json(persisted)
+    _require_schema(loaded, persisted, store_kind)
     if not isinstance(loaded, dict):
-        raise StateValidationError(f"{path}: {store_kind} must be an object")
+        raise StateValidationError(f"{persisted}: {store_kind} must be an object")
     return dict(loaded)

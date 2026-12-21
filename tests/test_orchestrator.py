@@ -90,6 +90,66 @@ def test_orchestrator_preserves_persisted_task_metadata(
     }
 
 
+@pytest.mark.criterion("AC-66")
+@pytest.mark.criterion("AC-108")
+def test_orchestrator_persists_transition_and_metadata_in_single_atomic_fsynced_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+
+    state_file = tmp_path / "state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "SELECT",
+                "task_id": "T069",
+                "round": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    observed_writes: list[dict[str, object]] = []
+    fsync_calls = 0
+    real_replace = Path.replace
+    real_fsync = os.fsync
+
+    def tracking_fsync(fd: int) -> None:
+        nonlocal fsync_calls
+        fsync_calls += 1
+        real_fsync(fd)
+
+    def tracking_replace(self: Path, target: Path) -> Path:
+        if Path(target) == state_file:
+            observed_writes.append(
+                json.loads(self.read_text(encoding="utf-8"))
+            )
+        return real_replace(self, target)
+
+    monkeypatch.setattr(os, "fsync", tracking_fsync)
+    monkeypatch.setattr(Path, "replace", tracking_replace)
+
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.SELECT,
+        handlers={
+            TaskState.SELECT: lambda state: "eligible",
+        },
+        stop_states=frozenset({TaskState.BRANCH}),
+    )
+
+    result = orchestrator.run()
+
+    assert result.state == TaskState.BRANCH
+    assert len(observed_writes) == 1
+    assert observed_writes[0]["state"] == "BRANCH"
+    assert observed_writes[0]["task_id"] == "T069"
+    assert observed_writes[0]["round"] == 1
+    assert fsync_calls >= 1
+
+
 @pytest.mark.criterion("AC-92")
 def test_orchestrator_reconstructs_validated_state(tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"

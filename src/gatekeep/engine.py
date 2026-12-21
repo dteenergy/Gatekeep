@@ -1,8 +1,10 @@
 """Deterministic task-loop state machine for Gatekeep."""
 
 import json
+import os
 from enum import Enum
 from pathlib import Path
+from typing import Mapping
 
 from gatekeep.state_validation import SCHEMA_VERSION
 
@@ -90,24 +92,32 @@ class TaskEngine:
         self.state = state
         self.blocked_deliverable: dict[str, object] = {}
 
-    def _persist(self) -> None:
-        """Atomically persist the current state to state.json."""
+    def _persist(
+        self,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
+        """Atomically persist the current state and metadata to state.json."""
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         temporary_file = self.state_file.with_name(
             f".{self.state_file.name}.tmp"
         )
+        payload: dict[str, object] = dict(metadata) if metadata else {}
+        payload["schema_version"] = SCHEMA_VERSION
+        payload["state"] = self.state.value
+        if self.blocked_deliverable:
+            payload["blocked_deliverable"] = self.blocked_deliverable
         with temporary_file.open("w", encoding="utf-8") as state_stream:
-            payload = {
-                "schema_version": SCHEMA_VERSION,
-                "state": self.state.value,
-            }
-            if self.blocked_deliverable:
-                payload["blocked_deliverable"] = self.blocked_deliverable
-            json.dump(payload, state_stream)
+            json.dump(payload, state_stream, sort_keys=True)
+            state_stream.write("\n")
             state_stream.flush()
+            os.fsync(state_stream.fileno())
         temporary_file.replace(self.state_file)
 
-    def advance(self, action: str) -> None:
+    def advance(
+        self,
+        action: str,
+        metadata: Mapping[str, object] | None = None,
+    ) -> None:
         """Attempt one valid state-machine transition and persist it."""
         state_actions = self.TRANSITIONS.get(self.state)
         if state_actions is None or action not in state_actions:
@@ -117,7 +127,7 @@ class TaskEngine:
             )
 
         self.state = state_actions[action]
-        self._persist()
+        self._persist(metadata=metadata)
 
     def raise_spec_question(
         self,

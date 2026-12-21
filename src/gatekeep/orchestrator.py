@@ -56,7 +56,6 @@ class Orchestrator:
     def run(self) -> OrchestrationResult:
         """Run one handler at a time until a stop state is reached."""
         steps: list[TaskState] = []
-        persisted = self._load_persisted()
 
         while self.engine.state not in self.stop_states:
             state = self.engine.state
@@ -90,9 +89,8 @@ class Orchestrator:
                 )
 
             persisted = self._load_persisted()
-            self.engine.advance(action)
+            self.engine.advance(action, metadata=persisted)
             steps.append(state)
-            persisted = self._merge_transition(persisted)
 
         return OrchestrationResult(
             state=self.engine.state,
@@ -140,25 +138,3 @@ class Orchestrator:
                 f"persisted state must be an object: {self.state_file}"
             )
         return dict(loaded)
-
-    def _merge_transition(
-        self,
-        persisted: dict[str, object],
-    ) -> dict[str, object]:
-        """Restore task metadata after TaskEngine persists transition state."""
-        with self.state_file.open("r", encoding="utf-8") as stream:
-            transition = json.load(stream)
-        if not isinstance(transition, dict):
-            raise OrchestrationError(
-                f"engine wrote invalid state: {self.state_file}"
-            )
-        merged = dict(persisted)
-        merged.update(transition)
-        temporary = self.state_file.with_name(
-            f".{self.state_file.name}.tmp"
-        )
-        with temporary.open("w", encoding="utf-8") as stream:
-            json.dump(merged, stream, sort_keys=True)
-            stream.write("\n")
-        temporary.replace(self.state_file)
-        return merged
