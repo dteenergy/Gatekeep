@@ -432,6 +432,11 @@ Side states: BLOCKED, AWAIT_CONTRACTS, REBASELINE, INTERRUPTED, ABANDONED, SUPER
 - **AC-97** Reaching `GATE` shall render the summary from persisted evidence and review artifacts. `accept` shall execute the complete journaled AC-52-to-AC-58 sequence; `reject` shall write the decision, commit round code and audit artifacts, and create next-round instructions. Merely changing the persisted state does not satisfy either command. **[SPEC-PROPOSED]**
 - **AC-98** A production run interrupted after any completed transition or gate substep shall resume through the orchestrator, detect and skip completed external side effects, and produce the same final repository state as an uninterrupted run without duplicate model deliverables, TODO/MEMORY mutations, commits, or merges. **[SPEC-PROPOSED]**
 - **AC-99** A scripted loopback-endpoint integration test shall exercise `run <alias>` through all three production roles using real repository file tools, Gatekeep-owned pytest, worktree/Git operations, evidence, review routing, a human gate, and accept/reject handling. The test shall assert the final repository state and audit artifacts rather than only individual helper results. **[SPEC-PROPOSED]**
+- **AC-100** Every production failure and retry outcome shall be represented by an explicit, persisted state transition: RED_VERIFY failure returns to RED until the RED limit/no-progress rule requires BLOCKED; GREEN_VERIFY failure returns to GREEN until the GREEN limit/no-progress rule requires BLOCKED; REVIEW invalid/invalid-no-progress returns to REVIEW until the review limit requires BLOCKED; valid RED/GREEN findings transition to RED/GREEN respectively; spec gaps transition to BLOCKED; and mixed incompatible routes transition to BLOCKED for human resolution. The orchestrator shall reject a run when a required state handler is missing before advancing the current state. **[SPEC-PROPOSED]**
+- **AC-101** The CLI shall expose and execute every §16 recovery and proposal command: `proposal apply|reject|defer`, `resume`, `rewind`, `restart`, and `abandon`. Each command shall use its production orchestrator/service, require and journal `--note` where §13.4 requires it, validate persisted state and fingerprints, execute the documented Git/filesystem behavior, and return a clear terminal state; helper-only implementations do not satisfy this criterion. **[SPEC-PROPOSED]**
+- **AC-102** A production `raise_spec_question`, upheld test objection, BLOCKED resume with changed contracts, or applied/rejected/deferred proposal shall enter the correct persisted workflow: BLOCKED evidence shall be shown; human contract changes shall be committed separately; rebaseline shall compute and persist impact; selective unfreeze shall apply; REBASELINE/INSTRUCT/RED/GREEN/SUPERSEDED continuation shall be selected from the impact result; and the final gate shall include the contract diff and impact report. **[SPEC-PROPOSED]**
+- **AC-103** A production SIGINT, timeout, process death, or explicit interruption shall persist `INTERRUPTED` with the last checkpoint and release the repository lock. Resume shall reconstruct the interrupted state, re-run any incomplete model step from the checkpoint after discarding partial output, and skip completed external gate/recovery side effects. Termination at every persisted transition and each ACCEPTING step shall produce the same final repository state as an uninterrupted run. **[SPEC-PROPOSED]**
+- **AC-104** The final acceptance suite shall execute a production-path matrix covering: normal accept, reject/rework, RED retry and block, GREEN retry and block, invalid-review retry and block, spec-gap BLOCKED, rebaseline, proposal apply/reject/defer, resume, rewind, restart, abandon, interruption at every transition, and interruption at every accept substep. The suite shall assert state, Git history, branch/worktree state, contract files, audit artifacts, and remote non-push behavior; a component-only or helper-only test does not satisfy this criterion. **[SPEC-PROPOSED]**
 
 ### 8.2 Instruction packet
 
@@ -637,6 +642,16 @@ notes: "..."
 - **AC-73** No override shall delete commits or tags.
 - **AC-74** Killing the process at every step (tested with fake models) and resuming shall yield the same final repo state as an uninterrupted run, with no duplicate accept sub-steps.
 
+Production command arguments:
+
+| Command | Required arguments |
+|---|---|
+| `proposal apply\|reject\|defer <alias> <P-nnn>` | Human gate state; proposal exists |
+| `resume <alias> [--from <stage>] --note <text>` | Valid checkpoint, fingerprint, branch head, and worktree policy |
+| `rewind <alias> --round <N> --note <text>` | Round exists |
+| `restart <alias> --note <text>` | Archive-capable task branch |
+| `abandon <alias> --note <text>` | Active task |
+
 ## 14. Invariants (PRD §8)
 
 Implemented in code and checked by tests; no configuration can change them.
@@ -714,6 +729,11 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-14 | State schema versioning and fail-closed corruption handling | AC-90 |
 | S-15 | Atomic cross-process locking and foreign-host non-reclamation | AC-91 |
 | S-16 | Production orchestration composition and three-role integration | AC-92 to AC-99 |
+| S-17 | Explicit production failure/retry/block transition matrix | AC-100 |
+| S-18 | Production CLI exposure of recovery and proposal commands | AC-101 |
+| S-19 | Connected BLOCKED, proposal, and rebaseline production workflow | AC-102 |
+| S-20 | End-to-end interruption and side-effect recovery parity | AC-103 |
+| S-21 | PRD-complete production acceptance matrix | AC-104 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -745,8 +765,10 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-42, FR-43 | AC-3 to AC-5, AC-17 |
 | FR-44, FR-45 | AC-23, AC-87, §16 |
 | FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88 |
-| FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99 |
-| FR-7 to FR-10 | AC-94, AC-95 |
-| FR-14 | AC-96 |
-| FR-17 to FR-20, FR-23 | AC-97 |
+| FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99, AC-100, AC-101, AC-103, AC-104 |
+| FR-7 to FR-10 | AC-94, AC-95, AC-100, AC-104 |
+| FR-14 | AC-96, AC-100, AC-104 |
+| FR-15, FR-16 | AC-30 to AC-35, AC-100, AC-102, AC-104 |
+| FR-17 to FR-20, FR-23 | AC-97, AC-101, AC-104 |
+| FR-27 to FR-30 | AC-59 to AC-65, AC-102, AC-104 |
 | PRD §8 | AC-75, §14 |
