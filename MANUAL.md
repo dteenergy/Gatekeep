@@ -50,8 +50,12 @@ You can run Gatekeep directly from a repository checkout:
 ```bash
 git clone https://github.com/dteenergy/Gatekeep.git
 cd Gatekeep
-uv sync --frozen
+uv sync
 ```
+
+On shared Linux hosts where the default `uv` cache directory is read-only,
+override it with `export UV_CACHE_DIR="$PWD/.uv-cache"` before running
+`uv sync`.
 
 Verify the installation:
 
@@ -68,7 +72,7 @@ Keep the checkout available while using this installation method.
 From the Gatekeep repository:
 
 ```bash
-uv sync --frozen
+uv sync
 uv run pytest
 uv build
 ```
@@ -232,6 +236,37 @@ A task is ineligible if:
 
 `MEMORY.md` is an append-only human-acceptance record. Models must not rewrite
 or replace it.
+
+### 5.4 Python Source Layout and pytest Configuration
+
+Before running Gatekeep on a greenfield Python target repository, ensure
+`pytest` can resolve imports from your source root and recognizes the
+`@pytest.mark.criterion` marker.
+
+Commit a minimal `pyproject.toml` and package `__init__.py` to the target
+repository's base branch:
+
+```toml
+[project]
+name = "your-package"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = ["criterion: SPEC acceptance criterion traceability"]
+```
+
+```bash
+mkdir -p src/your_package tests
+touch src/your_package/__init__.py
+```
+
+Without `pythonpath = ["src"]` (or an editable install in the test environment),
+`pytest` will fail to import modules under `src/` during GREEN verification even
+when the Implementer writes the code to the right path, and the Implementer may
+fall back to invalid workarounds during RED.
 
 ## 6. Register a Project
 
