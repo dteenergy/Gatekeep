@@ -167,6 +167,28 @@ def test_missing_handler_stops_without_transition(tmp_path: Path) -> None:
     assert not state_file.exists()
 
 
+@pytest.mark.criterion("AC-100")
+def test_orchestrator_preflights_next_handler_before_transition(
+    tmp_path: Path,
+) -> None:
+    state_file = tmp_path / "state.json"
+    calls = []
+    orchestrator = Orchestrator(
+        state_file=state_file,
+        initial_state=TaskState.RED,
+        handlers={
+            TaskState.RED: lambda state: calls.append(state) or "red_done",
+        },
+    )
+
+    with pytest.raises(OrchestrationError, match="RED_VERIFY"):
+        orchestrator.run()
+
+    assert calls == []
+    assert orchestrator.engine.state == TaskState.RED
+    assert not state_file.exists()
+
+
 @pytest.mark.criterion("AC-92")
 def test_invalid_handler_action_does_not_persist_transition(
     tmp_path: Path,
@@ -175,7 +197,10 @@ def test_invalid_handler_action_does_not_persist_transition(
     orchestrator = Orchestrator(
         state_file=state_file,
         initial_state=TaskState.RED,
-        handlers={TaskState.RED: lambda state: "green_done"},
+        handlers={
+            TaskState.RED: lambda state: "green_done",
+            TaskState.RED_VERIFY: lambda state: "red_verified",
+        },
     )
 
     with pytest.raises(EngineError, match="invalid state transition"):

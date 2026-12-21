@@ -14,6 +14,7 @@ import httpx
 from gatekeep.config import GatekeepConfig
 from gatekeep.engine import TaskState
 from gatekeep.evidence import EvidenceError, EvidenceRecord
+from gatekeep.loops import LoopController, LoopStop
 from gatekeep.green_execution import GreenExecutionError, GreenExecutor
 from gatekeep.model_session import ModelSession, ModelSessionError
 from gatekeep.orchestrator import (
@@ -80,6 +81,18 @@ class ProductionRuntime:
         self.review_report: Mapping[str, object] = dict(
             self.state.get("review_report", {})
         )
+        persisted_counts = self.state.get("loop_counts", {})
+        self.loop_controller = LoopController(
+            red_max=getattr(self.config.loops, "red_max", 2),
+            green_max=getattr(self.config.loops, "green_max", 3),
+            review_max=getattr(self.config.loops, "review_max", 2),
+        )
+        if isinstance(persisted_counts, dict):
+            for stage in self.loop_controller.attempts:
+                key = stage.lower()
+                self.loop_controller.attempts[stage] = int(
+                    persisted_counts.get(key, 0)
+                )
         self.preexisting_tests = tuple(
             self._git(
                 self.repo,
@@ -216,22 +229,30 @@ class ProductionRuntime:
             for criterion in self.criteria
         }
         round_dir = self.task_dir / "rounds" / str(self.round_number)
-        red = RedExecutor(
-            worktree,
-            tuple(shlex.split(self.config.target.test_command)),
-            tuple(self.config.target.test_paths),
-            self.criteria,
-            self.config.roles.implementer.timeout_s,
-        ).run(
-            changed_paths=changed,
-            new_tests=new_tests,
-            preexisting_tests_passed=self._preexisting_tests_passed(
+        try:
+            red = RedExecutor(
                 worktree,
-                round_dir,
-            ),
-            criterion_tests=criterion_tests,
-            junit_xml=round_dir / "red.xml",
-        )
+                tuple(shlex.split(self.config.target.test_command)),
+                tuple(self.config.target.test_paths),
+                self.criteria,
+                self.config.roles.implementer.timeout_s,
+            ).run(
+                changed_paths=changed,
+                new_tests=new_tests,
+                preexisting_tests_passed=self._preexisting_tests_passed(
+                    worktree,
+                    round_dir,
+                ),
+                criterion_tests=criterion_tests,
+                junit_xml=round_dir / "red.xml",
+            )
+        except RedExecutionError as error:
+            return self._failure_action(
+                TaskState.RED_VERIFY,
+                diff_hash=self._diff_hash(worktree),
+                failing_tests=new_tests,
+                error=str(error),
+            )
         self.red_result = {
             "passed": red.passed,
             "source": red.source,
@@ -269,20 +290,28 @@ class ProductionRuntime:
         frozen = dict(state.get("freeze_hashes", {}))
         changed = self._changed_paths(worktree)
         round_dir = self.task_dir / "rounds" / str(self.round_number)
-        green = GreenExecutor(
-            worktree,
-            tuple(shlex.split(self.config.target.test_command)),
-            tuple(state.get(
-                "write_paths",
-                self.config.target.write_paths.implementer,
-            )),
-            frozen,
-            self.config.roles.implementer.timeout_s,
-        ).run(
-            changed_paths=changed,
-            preexisting_tests=self.preexisting_tests,
-            junit_xml=round_dir / "green.xml",
-        )
+        try:
+            green = GreenExecutor(
+                worktree,
+                tuple(shlex.split(self.config.target.test_command)),
+                tuple(state.get(
+                    "write_paths",
+                    self.config.target.write_paths.implementer,
+                )),
+                frozen,
+                self.config.roles.implementer.timeout_s,
+            ).run(
+                changed_paths=changed,
+                preexisting_tests=self.preexisting_tests,
+                junit_xml=round_dir / "green.xml",
+            )
+        except GreenExecutionError as error:
+            return self._failure_action(
+                TaskState.GREEN_VERIFY,
+                diff_hash=self._diff_hash(worktree),
+                failing_tests=self.preexisting_tests,
+                error=str(error),
+            )
         green_result = {
             "passed": green.passed,
             "source": green.source,
@@ -355,12 +384,120 @@ class ProductionRuntime:
             spec_requirement_ids=self.criteria,
         )
         if decision.action != "review_valid":
-            raise RuntimeError(
-                f"review did not reach GATE: {decision.action}"
+            return self._failure_action(
+                TaskState.REVIEW_VALIDATE,
+                diff_hash=self._diff_hash(self._worktree()),
+                failing_tests=decision.reasons,
+                action=decision.action,
             )
         self._persist({"review_routes": decision.routes})
         self.workspace.checkpoint("REVIEW_VALIDATE")
         return "review_valid"
+
+    def _failure_action(
+        self,
+        state: TaskState,
+        diff_hash: str,
+        failing_tests: tuple[str, ...],
+        *,
+        error: str | None = None,
+        action: str | None = None,
+    ) -> str:
+        """Persist and route one bounded verification failure."""
+        stage = {
+            TaskState.RED_VERIFY: "RED",
+            TaskState.GREEN_VERIFY: "GREEN",
+            TaskState.REVIEW_VALIDATE: "REVIEW",
+        }[state]
+        counts = self.state.get("loop_counts", {})
+        if not isinstance(counts, dict):
+            counts = {}
+        previous_attempts = int(counts.get(stage.lower(), 0))
+        attempts = previous_attempts + 1
+        try:
+            if not hasattr(self, "loop_controller"):
+                self.loop_controller = LoopController(
+                    red_max=getattr(self.config.loops, "red_max", 2),
+                    green_max=getattr(self.config.loops, "green_max", 3),
+                    review_max=getattr(self.config.loops, "review_max", 2),
+                )
+                history = self.state.get("loop_history", {})
+                if isinstance(history, dict):
+                    for history_stage, previous in history.items():
+                        if not isinstance(previous, dict):
+                            continue
+                        self.loop_controller.previous_attempt[
+                            history_stage
+                        ] = (
+                            str(previous.get("diff_hash", "")),
+                            tuple(sorted(str(item) for item in previous.get(
+                                "failing_tests",
+                                (),
+                            ))),
+                        )
+            self.loop_controller.attempts[stage] = previous_attempts
+            self.loop_controller.record_attempt(
+                stage,
+                diff_hash,
+                failing_tests,
+            )
+        except LoopStop as stop:
+            stop.evidence["error"] = error
+            stop.evidence["stage"] = stage
+            self._persist(
+                {
+                    "loop_counts": {
+                        **counts,
+                        stage.lower(): attempts,
+                    },
+                    "blocked_deliverable": stop.evidence,
+                    "awaiting": "human resume",
+                }
+            )
+            return (
+                "review_to_blocked"
+                if stage == "REVIEW"
+                else f"{stage.lower()}_blocked"
+            )
+
+        self._persist(
+            {
+                "loop_counts": {
+                    **counts,
+                    stage.lower(): attempts,
+                },
+                "last_failure": {
+                    "stage": stage,
+                    "error": error,
+                    "diff_hash": diff_hash,
+                    "failing_tests": list(failing_tests),
+                },
+                "loop_history": {
+                    **self.state.get("loop_history", {}),
+                    stage: {
+                        "diff_hash": diff_hash,
+                        "failing_tests": list(failing_tests),
+                    },
+                },
+            }
+        )
+        if action:
+            return action
+        return {
+            "RED": "red_retry",
+            "GREEN": "green_retry",
+            "REVIEW": "retry_review",
+        }[stage]
+
+    def _diff_hash(self, worktree: Path) -> str:
+        """Hash current worktree paths and contents for progress checks."""
+        digest = hashlib.sha256()
+        for relative in self._changed_paths(worktree):
+            digest.update(relative.encode("utf-8"))
+            path = worktree / relative
+            if path.is_file():
+                digest.update(path.read_bytes())
+        return digest.hexdigest()
 
     def _model_session(
         self,

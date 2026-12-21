@@ -51,11 +51,25 @@ class TaskEngine:
         TaskState.BRANCH: {"branch": TaskState.INSTRUCT},
         TaskState.INSTRUCT: {"packet": TaskState.RED},
         TaskState.RED: {"red_done": TaskState.RED_VERIFY},
-        TaskState.RED_VERIFY: {"red_verified": TaskState.GREEN},
+        TaskState.RED_VERIFY: {
+            "red_verified": TaskState.GREEN,
+            "red_retry": TaskState.RED,
+            "red_blocked": TaskState.BLOCKED,
+        },
         TaskState.GREEN: {"green_done": TaskState.GREEN_VERIFY},
-        TaskState.GREEN_VERIFY: {"green_verified": TaskState.REVIEW},
+        TaskState.GREEN_VERIFY: {
+            "green_verified": TaskState.REVIEW,
+            "green_retry": TaskState.GREEN,
+            "green_blocked": TaskState.BLOCKED,
+        },
         TaskState.REVIEW: {"report": TaskState.REVIEW_VALIDATE},
-        TaskState.REVIEW_VALIDATE: {"review_valid": TaskState.GATE},
+        TaskState.REVIEW_VALIDATE: {
+            "review_valid": TaskState.GATE,
+            "retry_review": TaskState.REVIEW,
+            "review_to_red": TaskState.RED,
+            "review_to_green": TaskState.GREEN,
+            "review_to_blocked": TaskState.BLOCKED,
+        },
         TaskState.GATE: {
             "accept": TaskState.ACCEPTING,
             "reject": TaskState.REJECTING,

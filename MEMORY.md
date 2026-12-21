@@ -312,3 +312,8 @@ Entry format:
 - Done: Wired the production runtime so CLI `run` drives Coordinator, Implementer RED, Gatekeep RED verification, Implementer GREEN, Gatekeep GREEN verification, Reviewer, independent review validation, and GATE, with persisted summary and real acceptance merge; added the three-role end-to-end test and updated user documentation (AC-92 to AC-99).
 - Decisions: The runtime owns component composition and error translation while TaskEngine remains the sole state mutator; handler metadata is re-read before every persisted transition.
 - Commits: T060: wire three-role end-to-end runtime
+
+## T061 — 2026-12-21 — Accepted
+- Done: Added explicit retry and BLOCKED transitions, required-handler preflight, runtime RED/GREEN/review failure routing, persisted loop counts/history, and no-progress evidence (AC-100).
+- Decisions: Mixed or exhausted failure routes become BLOCKED with structured evidence; normal retries return only through explicit engine actions.
+- Commits: T061: add failure transition orchestration

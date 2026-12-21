@@ -66,6 +66,23 @@ class Orchestrator:
                     f"no handler configured for state {state.value}"
                 )
 
+            possible_transitions = self.engine.TRANSITIONS.get(state, {})
+            possible_next_states = set(possible_transitions.values())
+            if possible_next_states and all(
+                next_state not in self.stop_states
+                and next_state not in self.handlers
+                for next_state in possible_next_states
+            ):
+                missing = sorted(
+                    next_state.value
+                    for next_state in possible_next_states
+                    if next_state not in self.stop_states
+                )
+                raise OrchestrationError(
+                    f"no handler configured for next state "
+                    f"{'/'.join(missing)}"
+                )
+
             action = handler(state)
             if not isinstance(action, str) or not action:
                 raise OrchestrationError(

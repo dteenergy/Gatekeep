@@ -112,3 +112,34 @@ def test_all_primary_transitions(
     engine.advance(action)
 
     assert engine.state == TaskState(result)
+
+
+@pytest.mark.criterion("AC-100")
+@pytest.mark.parametrize(
+    ("start", "action", "result"),
+    [
+        ("RED_VERIFY", "red_retry", "RED"),
+        ("RED_VERIFY", "red_blocked", "BLOCKED"),
+        ("GREEN_VERIFY", "green_retry", "GREEN"),
+        ("GREEN_VERIFY", "green_blocked", "BLOCKED"),
+        ("REVIEW_VALIDATE", "retry_review", "REVIEW"),
+        ("REVIEW_VALIDATE", "review_to_red", "RED"),
+        ("REVIEW_VALIDATE", "review_to_green", "GREEN"),
+        ("REVIEW_VALIDATE", "review_to_blocked", "BLOCKED"),
+    ],
+)
+def test_failure_retry_and_block_transitions_are_explicit(
+    tmp_path: Path,
+    start: str,
+    action: str,
+    result: str,
+) -> None:
+    engine = TaskEngine(
+        state=TaskState(start),
+        state_file=tmp_path / f"{start}-{action}.json",
+        model=ScriptedFakeModel([]),
+    )
+
+    engine.advance(action)
+
+    assert engine.state == TaskState(result)

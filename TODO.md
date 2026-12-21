@@ -93,7 +93,7 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 
 ## Phase9 — PRD completion
 
-- [ ] T061 Failure transitions and bounded retry orchestration — AC-100 — depends: T011, T052, T054, T055, T056
+- [x] T061 Failure transitions and bounded retry orchestration — AC-100 — depends: T011, T052, T054, T055, T056
 - [ ] T062 Production recovery and proposal CLI commands — AC-101 — depends: T030, T031, T041, T058, T059
 - [ ] T063 Connected BLOCKED, objection, proposal, and rebaseline workflow — AC-102 — depends: T012, T013, T021, T033, T059, T061
 - [ ] T064 Interruption and side-effect recovery parity — AC-103 — depends: T029, T057, T058, T062
