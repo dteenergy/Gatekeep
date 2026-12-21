@@ -413,13 +413,19 @@ class ProductionRuntime:
                 }
             )
         )
+        raw_counts = current.get("loop_counts", {})
+        review_attempt = (
+            int(raw_counts.get("review", 0)) + 1
+            if isinstance(raw_counts, dict)
+            else 1
+        )
         decision = orchestrate_review(
             report=dict(current["review_report"]),
             in_scope_criteria=self.criteria,
             known_criteria=self.criteria,
             known_files=known_files,
             evidence={"tests_passed": True},
-            review_attempt=1,
+            review_attempt=review_attempt,
             review_max=self.config.loops.review_max,
             min_score=self.config.review.min_score,
             spec_requirement_ids=self.criteria,
@@ -553,6 +559,13 @@ class ProductionRuntime:
         mode_file = prompt_dir / f"{role_name}.{mode}.md"
         if not mode_file.is_file():
             mode_file = prompt_dir / f"{role_name}.md"
+        current_state = self._read_state()
+        last_failure = current_state.get("last_failure")
+        previous_failure = (
+            json.dumps(last_failure, sort_keys=True)
+            if isinstance(last_failure, dict) and last_failure
+            else ""
+        )
         placeholders = {
             "project_alias": self.project.alias,
             "task_id": self.task_id,
@@ -560,13 +573,13 @@ class ProductionRuntime:
             "stage": mode.upper(),
             "criterion_pattern": self.config.conventions.criterion_id,
             "branch_pattern": self.config.conventions.branch,
-            "branch": str(self._read_state().get("branch", "")),
+            "branch": str(current_state.get("branch", "")),
             "implementer_write_paths": list(
                 self.config.target.write_paths.implementer
             ),
-            "previous_failure": "",
+            "previous_failure": previous_failure,
             "frozen_tests": list(
-                self._read_state().get("freeze_hashes", {})
+                current_state.get("freeze_hashes", {})
             ),
             "rubric": self.config.review.rubric,
             "min_score": self.config.review.min_score,
@@ -580,7 +593,7 @@ class ProductionRuntime:
                 for criterion in self.criteria
             ),
             frozen_tests=tuple(
-                self._read_state().get("freeze_hashes", {})
+                current_state.get("freeze_hashes", {})
             ),
             red_evidence=self.red_result,
         )
@@ -591,6 +604,14 @@ class ProductionRuntime:
             f"Complete {role} work for {self.task_id}.",
             placeholders,
         )
+        existing_prompt_hashes = current_state.get("prompt_hashes", {})
+        merged_prompt_hashes = (
+            dict(existing_prompt_hashes)
+            if isinstance(existing_prompt_hashes, dict)
+            else {}
+        )
+        merged_prompt_hashes.update(prompt.prompt_hashes)
+        self._persist({"prompt_hashes": merged_prompt_hashes})
         blocked = BlockedWorkflow(
             self.repo,
             self.state_file,
@@ -731,6 +752,22 @@ class ProductionRuntime:
         """Write GATE artifacts and gate transaction inputs."""
         current = self._read_state()
         round_dir = self.task_dir / "rounds" / str(self.round_number)
+        raw_counts = current.get("loop_counts", {})
+        if not isinstance(raw_counts, dict):
+            raw_counts = {}
+        loop_counts = {
+            "red": max(1, int(raw_counts.get("red", 0))),
+            "green": max(1, int(raw_counts.get("green", 0))),
+            "review": max(1, int(raw_counts.get("review", 0))),
+        }
+        raw_flags = current.get("no_progress_flags", [])
+        no_progress_flags = list(raw_flags) if isinstance(raw_flags, list) else []
+        raw_prompt_hashes = current.get("prompt_hashes", {})
+        prompt_hashes = (
+            dict(raw_prompt_hashes)
+            if isinstance(raw_prompt_hashes, dict)
+            else {}
+        )
         payload = {
             "schema_version": 1,
             "config_hash": hashlib.sha256(
@@ -740,13 +777,14 @@ class ProductionRuntime:
                 ).encode("utf-8")
             ).hexdigest(),
             "contract_hashes": self._contract_hashes(),
+            "prompt_hashes": prompt_hashes,
             "base_commit": str(current.get("base_commit", "")),
             "red_result": current["red_result"],
             "freeze_hashes": current["freeze_hashes"],
             "green_result": current["green_result"],
             "diff_stats": self._diff_stats(self._worktree()),
-            "loop_counts": {"red": 1, "green": 1, "review": 1},
-            "no_progress_flags": [],
+            "loop_counts": loop_counts,
+            "no_progress_flags": no_progress_flags,
         }
         evidence_file = round_dir / "evidence.json"
         EvidenceRecord.write_gatekeep(
@@ -780,7 +818,7 @@ class ProductionRuntime:
                     "overall_justification"
                 ],
             },
-            loop_counts={"red": 1, "green": 1, "review": 1},
+            loop_counts=loop_counts,
             open_proposals=(),
             rebaseline=None,
         )

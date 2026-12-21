@@ -362,3 +362,8 @@ Entry format:
 - Done: Fixed `test_run_drives_three_roles_to_gate_and_accepts` (AC-99) by adding `resolve_test_command` in `src/gatekeep/runtime.py` to fall back to `Path(sys.executable).parent` when a configured bare test executable (such as `pytest`) is not on `PATH`; added `tests/test_performance_conformance.py` covering AC-109 and verified the entire 430-test suite passes with zero failures (AC-99, AC-105 to AC-109).
 - Decisions: `shutil.which` is checked first so an explicit `PATH` override still wins; fallback uses `Path(sys.executable).parent` without `.resolve()` so virtualenv symlinks stay inside the active venv's `bin/` directory.
 - Commits: T070: resolve test_command from active Python bin and add AC-109 conformance tests
+
+## T071 — 2026-12-21 — Accepted
+- Done: Wired persisted `review_attempt` into `orchestrate_review` in `_review_validate_handler`, injected persisted `last_failure` into `{previous_failure}` and persisted `prompt.prompt_hashes` in `_model_session`, and recorded real `loop_counts`, `no_progress_flags`, and `prompt_hashes` in `evidence.json` and the GATE summary in `_persist_gate_fields` (AC-30, AC-40, AC-44, AC-87, AC-96, AC-97, AC-100).
+- Decisions: Clean first-attempt passes normalize `loop_counts` to `>= 1` while preserving higher persisted retry counts; `last_failure` is serialized deterministically as sorted JSON into `{previous_failure}`.
+- Commits: T071: wire persisted retry state, real loop_counts, and prompt_hashes into ProductionRuntime
