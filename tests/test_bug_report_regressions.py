@@ -646,3 +646,16 @@ def test_green_execution_error_captures_failing_tests_and_pytest_output(
     assert exc_info.value.failing_tests == (
         "tests/test_demo.py::test_fails_with_clear_reason",
     )
+
+
+def test_expand_package_init_paths_adds_sibling_init_within_scope() -> None:
+    from gatekeep.runtime import _expand_package_init_paths
+
+    expanded = _expand_package_init_paths(
+        ["src/signalforge/exceptions.py", "tests/test_exceptions.py"],
+        allowed_implementer_paths=["src/**", "tests/**"],
+        test_paths=["tests/**"],
+    )
+    assert "src/signalforge/__init__.py" in expanded
+    assert "tests/__init__.py" not in expanded
+    assert expanded[0] == "src/signalforge/exceptions.py"

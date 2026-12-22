@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import shlex
 import shutil
 import socket
@@ -13,7 +14,7 @@ import signal
 import subprocess
 import sys
 import threading
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import httpx
 
@@ -257,13 +258,20 @@ class ProductionRuntime:
                 return self._session_failure_action(state, error)
             raise
         self.packet = dict(result.deliverable["arguments"])
+        raw_write_paths = self.packet.get(
+            "write_paths",
+            self.config.target.write_paths.implementer,
+        )
+        effective_write_paths = _expand_package_init_paths(
+            raw_write_paths,
+            self.config.target.write_paths.implementer,
+            self.config.target.test_paths,
+        )
+        self.packet["write_paths"] = list(effective_write_paths)
         self._persist(
             {
                 "packet": self.packet,
-                "write_paths": self.packet.get(
-                    "write_paths",
-                    self.config.target.write_paths.implementer,
-                ),
+                "write_paths": list(effective_write_paths),
                 "awaiting": "Implementer RED",
             }
         )
@@ -1367,3 +1375,32 @@ def _http_post(
 
     with HttpModelTransport(timeout_s=timeout_s) as transport:
         return transport(url, payload)
+
+
+def _expand_package_init_paths(
+    packet_paths: Iterable[object],
+    allowed_implementer_paths: Iterable[str],
+    test_paths: Iterable[str],
+) -> tuple[str, ...]:
+    """Include sibling package __init__.py files within allowed implementer scope."""
+    allowed = tuple(str(item) for item in allowed_implementer_paths)
+    tests = tuple(str(item) for item in test_paths)
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for raw in packet_paths:
+        path = str(raw).replace("\\", "/")
+        if path not in seen:
+            expanded.append(path)
+            seen.add(path)
+        if any(char in path for char in ("*", "?", "[")):
+            continue
+        if not path.endswith(".py") or _path_matches(path, tests):
+            continue
+        parent = posixpath.dirname(path)
+        if not parent or parent == ".":
+            continue
+        init_path = f"{parent}/__init__.py"
+        if init_path not in seen and _path_matches(init_path, allowed):
+            expanded.append(init_path)
+            seen.add(init_path)
+    return tuple(expanded)

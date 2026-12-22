@@ -10,5 +10,8 @@ Mode: plan the round.
    - gives, for each criterion, the behaviour its tests must prove, using
      SPEC wording;
    - restricts write_paths to what the task needs, within {implementer_write_paths};
+     include package `__init__.py` files (or a package glob like `src/pkg/**`)
+     whenever symbols must be importable from that package, and ensure every
+     import path mentioned in `tests_required` is writable via `write_paths`;
    - states the done conditions;
    - for rework, includes the human's note verbatim and says what must change.
