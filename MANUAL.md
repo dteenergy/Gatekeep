@@ -481,7 +481,531 @@ gatekeep restart <alias> --note "<reason>"
 gatekeep abandon <alias> --note "<reason>"
 ```
 
-## 12. Receiving-Computer Smoke Test
+## 12. End-to-End Worked Example: SignalForge
+
+This walkthrough demonstrates a complete Gatekeep workflow using **SignalForge**,
+a small Python time-series feature engineering and drift-detection project. It
+covers the full contract set, two common deployment layouts (co-located under
+`/path/to/install` vs. Gatekeep installed in `$HOME` with the target repository
+elsewhere), running a three-model local Ollama round to `GATE`, and the
+operational learnings captured from running the demo end-to-end.
+
+### 12.1 Target Repository Contracts (`SignalForge`)
+
+Create the five contract files in the root of the `signalforge` repository.
+(`PRD.md`, `SPEC.md`, `TODO.md`, and `MEMORY.md` are required by Gatekeep;
+`INSTRUCTIONS.md` records repository-level engineering standards.)
+
+**`PRD.md`**
+````markdown
+# Product Requirement Document (PRD): SignalForge
+
+## Problem Statement
+Data science teams need a lightweight, reliable feature engineering and data validation pipeline that transforms raw time-series data into clean, drift-checked ML feature matrices. Unnoticed data drift between historical baseline data and live inference data frequently causes models to fail silently.
+
+## Objectives and Success Metrics
+**Objectives**:
+- Compute rolling technical/economic indicators using Polars for high performance.
+- Implement stateful data drift detection to flag data shifts between baseline and inference.
+- Generate forward-looking classification targets based on volatile threshold breaches.
+
+**Success Metrics**:
+- Deterministic, unit-tested matrix outputs.
+- Graceful failure/logging when input data suffers from critical distribution drift.
+- Inference pipeline execution under 500ms for 100k rows.
+
+## Scope (In / Out)
+**In Scope**:
+- Ingestion and transformation of time-series tabular data.
+- Polars-based rolling window feature calculations.
+- A stateful validation block using `scikit-learn` or numpy quantile-based metrics.
+- Binary target engineering.
+
+**Out of Scope**:
+- ML model training or hyperparameter tuning.
+- Real-time streaming protocols (e.g., Kafka).
+- Complex cloud deployments or distributed databases.
+
+## Users & Use Cases
+**Primary User**: Quantitative developers and data scientists building trading or time-series prediction models.
+**Use Cases**:
+- **Batch Feature Generation:** Processing historical CSV data to generate features for model training.
+- **Inference Validation:** Running daily inference data through the pipeline and failing safely if the price distribution has drifted beyond thresholds.
+````
+
+**`SPEC.md`**
+````markdown
+# Technical Specification: SignalForge
+
+## 1. System Architecture
+The application consists of three main decoupled modules interacting via strict schemas.
+
+```mermaid
+graph TD
+    RawData[(Raw Time-Series Data)] --> FE[FeatureExtractor]
+    FE --> |Transformed Features| Pipeline[PipelineManager]
+    Pipeline --> |Fit Baseline| DD[DriftDetector]
+    Pipeline --> |Check Drift| DD
+    DD --> |Pass| Output[(Validated Feature Matrix)]
+    DD --> |Fail| Alert[VectorDriftError]
+```
+
+## 2. Component Design & Interfaces
+
+### A. Data Types & Schemas
+Inputs must be a `polars.DataFrame` containing at least the following columns:
+- `timestamp`: Datetime
+- `asset_id`: String
+- `price`: Float64
+
+### B. Class Signatures
+```python
+import polars as pl
+import numpy as np
+from typing import List, Dict
+
+class FeatureExtractor:
+    def __init__(self, windows: List[int]):
+        """
+        Initializes the extractor with specific rolling windows (e.g., [5, 20]).
+        """
+        self.windows = windows
+
+    def transform(self, df: pl.DataFrame) -> pl.DataFrame:
+        """
+        Computes rolling returns and volatility per asset_id based on self.windows.
+        Adds a binary target column: 1 if the forward 5-step return exceeds
+        1.5 * rolling volatility, otherwise 0.
+        """
+        pass
+
+class DriftDetector:
+    def __init__(self, threshold: float = 0.05):
+        """
+        Initializes the detector with a drift threshold.
+        """
+        self.threshold = threshold
+        self.baseline_stats: Dict[str, np.ndarray] = {}
+
+    def fit(self, df: pl.DataFrame, feature_cols: List[str]) -> None:
+        """
+        Calculates and stores baseline decile distributions for the specified feature columns.
+        """
+        pass
+
+    def check_drift(self, df: pl.DataFrame) -> Dict[str, float]:
+        """
+        Calculates the maximum absolute quantile distance for tracked features against baseline.
+        Raises VectorDriftError if threshold is exceeded.
+        """
+        pass
+
+class PipelineManager:
+    def __init__(self, extractor: FeatureExtractor, detector: DriftDetector):
+        self.extractor = extractor
+        self.detector = detector
+
+    def process_baseline(self, df: pl.DataFrame) -> pl.DataFrame:
+        """Extracts features and fits the DriftDetector."""
+        pass
+
+    def process_inference(self, df: pl.DataFrame) -> pl.DataFrame:
+        """Extracts features and checks for drift before returning."""
+        pass
+```
+* FeatureExtractor: class that implements the extraction of rolling returns and volatility.
+* DriftDetector: class that implements threshold based drift detection
+* PipelineManager: class that calls FeatureExtractor to extract features and DriftDetector to check for drifts before returning.
+
+## 3. Error Handling
+- `VectorDriftError(Exception)`: Raised when inference distribution diverges significantly.
+- `MissingColumnError(Exception)`: Raised if raw inputs fail schema verification.
+## Acceptance Criteria
+
+- **AC-1** Custom exceptions `VectorDriftError` and `MissingColumnError` shall be defined and importable from `src/`.
+- **AC-2** `FeatureExtractor` shall validate required Polars columns (`timestamp`, `asset_id`, `price`), compute rolling features, and generate forward threshold targets.
+- **AC-3** `DriftDetector` shall store baseline quantiles in `fit()`, compute drift scores, and raise `VectorDriftError` when drift exceeds the configured threshold in `check_drift()`.
+- **AC-4** `PipelineManager` shall orchestrate end-to-end baseline fitting and inference drift checking across `FeatureExtractor` and `DriftDetector`.
+- **AC-5** The inference pipeline shall process 100k rows in under 500ms.
+````
+
+**`INSTRUCTIONS.md`**
+````markdown
+# INSTRUCTIONS.md: SignalForge & AI Standards
+
+This document defines the immutable rules of engagement for developing SignalForge. It governs both the architectural design of the software and the collaborative workflow between the developer and the AI assistant.
+
+## Task Categories
+
+### BOOTSTRAP
+
+Purpose:
+Create project scaffolding, package structure, configuration,
+build system setup, or other foundational artifacts.
+
+Process:
+
+1. Create required structure.
+2. Validate structure.
+3. Create tests where applicable.
+4. Verify expected artifacts exist.
+
+RED/GREEN is not required.
+
+### BEHAVIOR
+
+Mandatory:
+
+RED → GREEN → REFACTOR
+
+## Development Workflow & AI Collaboration
+* **CLI-Exclusive Execution:** All development and testing must occur directly via the CLI.
+* **Spec-Driven Development (SDD):** `SPEC.md` is the ultimate source of truth. System specifications, API contracts, and data schemas must be explicitly respected.
+* **Strict Test-Driven Development (TDD):** Tests strictly dictate implementation. For every task, tests must be written and executed *before* any core implementation logic is authored.
+* **RED-GREEN-Refactor Cycle:**
+  1. Write failing test (RED).
+  2. Write minimum code to pass (GREEN).
+  3. Optimize and clean (REFACTOR).
+* **Git Version Control & Task Lifecycle:**
+  1. Create and checkout a new branch for every new task defined in `TODO.md` (e.g., `git checkout -b task-1-feature-extractor`).
+  2. Develop on that branch following the RED-GREEN-Refactor cycle.
+  3. Log progress, design tradeoffs, and structural decisions to `MEMORY.md`.
+  4. Check off the completed task and its subtasks in `TODO.md`.
+  5. Merge the task branch back to `main` upon successful completion.
+* **FORBIDDEN:** Implementation before tests, or modifying tests just to pass without requirement changes.
+
+## Core Design Principles
+* **Single Responsibility Principle (SRP):** One module, one class, one job.
+* **Defensive Programming:** Validate inputs immediately (`MissingColumnError`). Do not swallow exceptions.
+* **Extensibility & Simplicity:** Prefer simple solutions. Extract common logic to maintain a single source of truth.
+
+
+## Language & Environmental Standards
+* **Python Ecosystem:** Use `polars` for dataframe manipulation, `numpy` and `scikit-learn` for analytical calculations.
+* **Type Safety:** Strict type hints are mandatory.
+* **Testing:** Use `pytest` for unit and integration testing. Run tests continuously using `pytest --tb=short -v`.
+````
+
+**`MEMORY.md`**
+````markdown
+# Engineering Memory Log
+
+## Architectural Decisions
+
+### Execution Framework & Performance Choices
+- **Decoupled State:** Decided to separate `FeatureExtractor` and `DriftDetector` into distinct single-responsibility classes rather than a monolithic pipeline class to maximize test isolation.
+- **Polars Over Pandas:** Selected `polars` expression framework for window operations. This guarantees structural speedups on large time-series datasets while keeping code footprints small through method chaining.
+- **Drift Strategy:** Opted for a non-parametric quantile distance check (simplified 1D Earth Mover's Distance approach via Deciles) instead of importing complex stats packages. This satisfies the constraint of keeping external package footprint down to `numpy` and `scikit-learn` native constructs.
+- **Target Labeling:** Chose dynamic volatility scaling (1.5 * rolling vol) for target generation rather than fixed return percentages to ensure robustness against regimes changes.
+
+## Development Log
+````
+
+**`TODO.md`**
+````markdown
+# SignalForge Development Tasks
+
+## Phase1
+- [ ] T001 Create custom exceptions `VectorDriftError` and `MissingColumnError` — AC-1 — depends: none
+- [ ] T002 Implement `FeatureExtractor` input schema validation — AC-2 — depends: T001
+- [ ] T003 Implement `FeatureExtractor` rolling feature calculations — AC-2 — depends: T002
+- [ ] T004 Implement `FeatureExtractor` forward threshold target generation — AC-2 — depends: T003
+- [ ] T005 Implement `DriftDetector.fit()` for baseline distributions — AC-3 — depends: T001
+- [ ] T006 Implement `DriftDetector.check_drift()` validation logic — AC-3 — depends: T005
+- [ ] T007 Implement `PipelineManager` orchestration — AC-4 — depends: T004, T006
+- [ ] T008 Performance benchmark for 100k rows inference — AC-5 — depends: T007
+````
+
+In addition to the five Markdown files, initialize the target repository with
+minimal Python scaffolding, a `.gitignore`, and `.gatekeep/config.yaml` before
+the first commit:
+
+```bash
+mkdir -p src/signalforge tests .gatekeep
+touch src/signalforge/__init__.py
+
+cat > pyproject.toml <<'EOF'
+[project]
+name = "signalforge"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["polars", "numpy", "scikit-learn"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+markers = ["criterion: SPEC acceptance criterion traceability"]
+EOF
+
+cat > .gitignore <<'EOF'
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+EOF
+
+cat > .gatekeep/config.yaml <<'EOF'
+endpoint: http://127.0.0.1:11434/v1
+request_timeout_s: 600
+max_active_runs: 1
+
+roles:
+  coordinator: { model: "gemma4:31b", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+  implementer: { model: "qwen2.5-coder:32b", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+  reviewer: { model: "gemma4:31b", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
+
+target:
+  contracts:
+    prd: PRD.md
+    spec: SPEC.md
+    todo: TODO.md
+    memory: MEMORY.md
+  test_command: "pytest"
+  write_paths:
+    implementer: ["src/**", "tests/**"]
+  test_paths: ["tests/**"]
+EOF
+
+git init -b main
+git add .
+git commit -m "Initial SignalForge contracts and scaffolding"
+```
+
+Replace the model names under `roles:` with the models served by your local
+Ollama (or other loopback OpenAI-compatible) endpoint.
+
+---
+
+### 12.2 Case A: Gatekeep and Demo Project in `/path/to/install` (Co-located)
+
+Use this layout on shared Linux hosts or project-scoped workspaces where you
+want the Gatekeep installation, its state directory, and the target repository
+self-contained under one directory tree (for example `/venvs/<user>/demo` or
+`/path/to/install`):
+
+```text
+/path/to/install/
+  gatekeep/
+    app/              # Gatekeep source checkout (or venv if installed from wheel)
+    state/            # GATEKEEP_HOME (registry.json, projects/<id>/worktrees/)
+  signalforge/        # Target Git repository (contracts + src/ + tests/)
+```
+
+**1. Install Gatekeep into `/path/to/install`**
+
+From a transferred wheel into an isolated virtual environment:
+
+```bash
+mkdir -p /path/to/install/gatekeep/state
+export UV_CACHE_DIR="/path/to/install/.uv-cache"
+
+uv venv /path/to/install/gatekeep/venv
+uv pip install --python /path/to/install/gatekeep/venv/bin/python \
+  /approved/transfer/path/gatekeep-<version>-py3-none-any.whl
+
+export GATEKEEP="/path/to/install/gatekeep/venv/bin/gatekeep"
+export GATEKEEP_HOME="/path/to/install/gatekeep/state"
+"$GATEKEEP" --help
+```
+
+Or from a source checkout at `/path/to/install/gatekeep/app`:
+
+```bash
+mkdir -p /path/to/install/gatekeep/state
+export UV_CACHE_DIR="/path/to/install/.uv-cache"
+
+git clone https://github.com/dteenergy/Gatekeep.git /path/to/install/gatekeep/app
+(cd /path/to/install/gatekeep/app && uv sync)
+
+export GATEKEEP="/path/to/install/gatekeep/app/gatekeep"
+export GATEKEEP_HOME="/path/to/install/gatekeep/state"
+"$GATEKEEP" --help
+```
+
+**2. Register, validate, and run SignalForge**
+
+```bash
+cd /path/to/install
+
+"$GATEKEEP" config validate --project /path/to/install/signalforge/.gatekeep/config.yaml
+"$GATEKEEP" project add /path/to/install/signalforge --alias demo
+"$GATEKEEP" run demo
+```
+
+When `T001` completes RED, GREEN, and REVIEW cleanly, Gatekeep prints the gate
+summary and stops at `GATE`:
+
+```text
+demo: selected T001 Create custom exceptions `VectorDriftError` and `MissingColumnError`; awaiting branch creation
+Task: T001  Round: 1  Branch: feature/Phase1-T001-task
+Models: coordinator, implementer, reviewer
+Criteria: AC-1
+Tests: RED: pass; GREEN: pass
+Diff: 3 files, +5 -0
+Review: score=100; justification=...
+Loop: red=1 green=1 review=1
+Proposals: none
+```
+
+**3. Inspect and decide the gate**
+
+```bash
+"$GATEKEEP" status demo
+"$GATEKEEP" show demo --full
+"$GATEKEEP" trace demo --task T001 --round 1
+
+# Accept and fast-forward merge into main (ticks TODO.md and appends MEMORY.md):
+"$GATEKEEP" accept demo
+
+# Or reject with required feedback for round 2:
+# "$GATEKEEP" reject demo --note "Add explicit test for MissingColumnError message"
+```
+
+Because `GATEKEEP_HOME` is set to `/path/to/install/gatekeep/state`, every
+worktree (`state/projects/<project-id>/worktrees/T001`), round artifact, and
+trace stays inside `/path/to/install`, leaving `/path/to/install/signalforge`
+untouched on `main` until `accept`.
+
+---
+
+### 12.3 Case B: Gatekeep Installed in `$HOME` and Project in Another Folder
+
+Use this layout when Gatekeep is installed once as a per-user CLI tool in your
+home directory and manages target repositories located elsewhere on disk (for
+example `/work/projects/signalforge`):
+
+```text
+$HOME/
+  .local/bin/gatekeep           # Installed via `uv tool install`
+  .gatekeep/                    # GATEKEEP_HOME (registry.json, projects/, worktrees/)
+  gatekeep-config.yaml          # Optional shared user defaults (or ~/.gatekeep/config.yaml)
+
+/work/projects/signalforge/     # Target Git repository in another directory
+  .gatekeep/config.yaml         # Project-specific overrides
+  PRD.md, SPEC.md, TODO.md, MEMORY.md
+  src/signalforge/
+  tests/
+```
+
+**1. Install Gatekeep in `$HOME`**
+
+From a wheel (recommended for per-user CLI installation):
+
+```bash
+uv tool install /approved/transfer/path/gatekeep-<version>-py3-none-any.whl
+export PATH="$HOME/.local/bin:$PATH"
+export GATEKEEP_HOME="$HOME/.gatekeep"
+gatekeep --help
+```
+
+Or from a source checkout in `$HOME/gatekeep`:
+
+```bash
+git clone https://github.com/dteenergy/Gatekeep.git "$HOME/gatekeep"
+(cd "$HOME/gatekeep" && uv sync)
+cp "$HOME/gatekeep/config.example.yaml" "$HOME/gatekeep/config.yaml"
+# Edit $HOME/gatekeep/config.yaml with your loopback endpoint and role models
+
+export PATH="$HOME/gatekeep:$PATH"
+export GATEKEEP_HOME="$HOME/.gatekeep"
+gatekeep --help
+```
+
+*(Note: when running from a source checkout at `$HOME/gatekeep`, Gatekeep
+automatically loads `$HOME/gatekeep/config.yaml` as the user-defaults layer.
+When installed via `uv tool install`, place your endpoint and role settings in
+each target project's `.gatekeep/config.yaml`, or validate a shared user config
+file explicitly.)*
+
+**2. Register and run the external project from `$HOME`**
+
+You do **not** need to `cd` into `/work/projects/signalforge`. Gatekeep always
+addresses projects by their registered alias:
+
+```bash
+cd "$HOME"
+
+gatekeep config validate --project /work/projects/signalforge/.gatekeep/config.yaml
+gatekeep project add /work/projects/signalforge --alias signalforge
+gatekeep project list
+gatekeep run signalforge
+```
+
+**3. Inspect and accept from `$HOME`**
+
+```bash
+gatekeep status signalforge
+gatekeep show signalforge --full
+gatekeep accept signalforge
+```
+
+All Gatekeep state and task worktrees live under `$HOME/.gatekeep/projects/<id>/`,
+while Git commits and fast-forward merges on `accept` apply directly to
+`/work/projects/signalforge`. To manage multiple repositories under different
+paths, register each with its own `--alias` and inspect them together with
+`gatekeep status --all`.
+
+---
+
+### 12.4 Key Takeaways and Significant Learnings
+
+Running SignalForge end-to-end across three distinct local Ollama models
+exposed several practical requirements and failure modes that are worth keeping
+in mind for every project:
+
+1. **Commit Python packaging and `pytest` hygiene before the first `run`.**
+   A greenfield repo needs `pyproject.toml` with `pythonpath = [".", "src"]`
+   and `markers = ["criterion: ..."]`, an existing `src/<pkg>/__init__.py`, and
+   a `.gitignore` excluding `__pycache__/`, `*.py[cod]`, and `.pytest_cache/`.
+   Without `pythonpath`, GREEN fails to import `src/` modules even when the
+   Implementer writes valid code; without `.gitignore`, test caches pollute
+   worktree diffs.
+2. **Match `test_command` to an environment that has project dependencies.**
+   In SignalForge, `FeatureExtractor` and `DriftDetector` depend on `polars`,
+   `numpy`, and `scikit-learn`. Ensure `target.test_command` (e.g. `pytest`,
+   `uv run pytest`, or `/path/to/project/.venv/bin/pytest`) executes inside an
+   environment where both `pytest` and the project's dependencies are installed.
+   On shared Linux hosts with read-only cache directories, set
+   `UV_CACHE_DIR` to a writable directory before running `uv`.
+3. **Keep `GATEKEEP_HOME` explicit and writable.**
+   When installing Gatekeep as a wheel or sharing a host, always export
+   `GATEKEEP_HOME` (or pass `--gatekeep-home`) to a writable per-user directory
+   such as `$HOME/.gatekeep` or `/path/to/install/gatekeep/state` so registry
+   data, round evidence, and worktrees have a predictable home.
+4. **Understand the strict RED contract (`AssertionError`, never `ImportError`).**
+   In RED, tests must be collected by `pytest` and fail due to unimplemented
+   behavior (`AssertionError` or `NotImplementedError`), not module-level
+   `ImportError` or syntax errors. When a symbol does not exist yet, tests
+   should guard the import in `try/except ImportError` and assert the symbol is
+   defined. Gatekeep enforces this in-turn with a `pytest --collect-only`
+   preflight on `submit_done(stage="RED")` so models can fix collection errors
+   immediately rather than burning a RED retry.
+5. **Specify package-root exports clearly in `SPEC.md`.**
+   In SignalForge `T001`, `AC-1` required `VectorDriftError` and
+   `MissingColumnError` to be importable from `src/` (`src.signalforge`). When
+   a task edits a module inside a package, Gatekeep automatically expands
+   `packet.write_paths` to include sibling `__init__.py` files within
+   `config.target.write_paths.implementer` so the Implementer can re-export new
+   symbols during GREEN without hitting a write-path deadlock.
+6. **Three different local models work well together — and the Reviewer catches real gaps.**
+   During SignalForge `T001`, the Implementer initially wrote tests importing
+   from `signalforge.exceptions` rather than the package root `signalforge`.
+   The Reviewer caught that gap as a blocking `target: "tests"` finding, routed
+   `review_to_red` (which resets non-test edits to `HEAD` and forwards the
+   Reviewer's findings into the next RED turn), and the follow-up pass reached
+   `GATE` with a 100/100 score (`red=1 green=1 review=1`).
+7. **Use `show --full` and `trace` first whenever a task hits `BLOCKED`.**
+   `gatekeep show <alias> --full` exposes `last_failure` (including bounded
+   pytest output and failing test IDs), `blocked_deliverable`, `review_report`,
+   and `loop_counts`. Pair it with `gatekeep trace <alias>` to see exact model
+   tool calls before deciding whether to `resume`, `restart`, or tighten a
+   contract/config setting.
+8. **Clear contracts directly improve smaller local models.**
+   Explicit `AC-n` IDs matching between `SPEC.md` and `TODO.md`, accurate
+   `depends:` chains, and concrete module/class signatures in `SPEC.md` reduce
+   Coordinator ambiguity and keep Implementer sessions well within `max_turns`.
+
+## 13. Receiving-Computer Smoke Test
 
 Use a disposable target repository:
 
@@ -559,7 +1083,7 @@ This verifies the installed CLI, Git fingerprinting, registry, contracts,
 configuration, task workspace, all three model roles, authoritative RED/GREEN
 runs, review validation, persisted state, and gate display.
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 ### `project alias already exists`
 
@@ -611,7 +1135,7 @@ To protect small-context local models, `read_file` caps reads at 64 KiB and
 truncation notice. Run targeted test selections with `run_tests(selection=...)`
 to keep diagnostic output concise.
 
-## 14. Further Reference
+## 15. Further Reference
 
 - [`README.md`](README.md): project overview and current status
 - [`PRD.md`](PRD.md): product requirements
