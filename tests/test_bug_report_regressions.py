@@ -21,7 +21,7 @@ from gatekeep.review_routing import (
     ReviewRoutingError,
     validate_and_route_review,
 )
-from gatekeep.runtime import ProductionRuntime
+from gatekeep.runtime import ProductionRuntime, _is_pytest_test_module
 from gatekeep.state_validation import StateValidationError, validate_persisted_path
 from gatekeep.tool_executor import ToolExecutionError, ToolExecutor, _truncate_text
 
@@ -356,3 +356,11 @@ def test_failed_proposal_apply_leaves_status_open_and_success_returns_blocked(
     state_file.write_text(json.dumps(state_data), encoding="utf-8")
     with pytest.raises(RecoveryCommandError, match="already applied"):
         commands.proposal("P-GOOD", "reject")
+
+
+def test_is_pytest_test_module_excludes_init_and_conftest() -> None:
+    assert _is_pytest_test_module("tests/test_exceptions.py") is True
+    assert _is_pytest_test_module("tests/unit/exceptions_test.py") is True
+    assert _is_pytest_test_module("tests/__init__.py") is False
+    assert _is_pytest_test_module("tests/conftest.py") is False
+    assert _is_pytest_test_module("tests/helpers.py") is False

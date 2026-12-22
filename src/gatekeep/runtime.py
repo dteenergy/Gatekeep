@@ -33,6 +33,7 @@ from gatekeep.persistence import TaskStateStore
 from gatekeep.projects import RegisteredProject
 from gatekeep.prompts import assemble_prompt, build_context_bundle
 from gatekeep.red_execution import RedExecutionError, RedExecutor
+from gatekeep.verifiers import _path_matches
 from gatekeep.review_orchestration import orchestrate_review
 from gatekeep.blocked_workflow import BlockedWorkflow
 from gatekeep.tool_executor import ToolExecutor
@@ -279,13 +280,11 @@ class ProductionRuntime:
         del state
         worktree = self._worktree()
         changed = self._changed_paths(worktree)
-        test_files = tuple(
+        new_tests = tuple(
             path
             for path in changed
-            if path.endswith(".py") and path.startswith("tests/")
-        )
-        new_tests = tuple(
-            path for path in test_files
+            if _is_pytest_test_module(path)
+            and _path_matches(path, self.config.target.test_paths)
         )
         criterion_tests = {
             criterion: new_tests
@@ -1226,6 +1225,14 @@ _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
         },
     },
 }
+
+
+def _is_pytest_test_module(path: str) -> bool:
+    """Return whether a repo-relative path is a pytest-collectible test module."""
+    name = Path(path).name
+    return name.endswith(".py") and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
 
 
 def _tool_definitions(role: str) -> tuple[dict[str, object], ...]:
