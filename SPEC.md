@@ -160,7 +160,7 @@ The runner executes a tool loop for one role: send messages → receive tool cal
 
 - **AC-19** Only tools in the role's tool set (§7) shall be executable. A call to any other tool shall return an error result to the model and be logged.
 - **AC-20** A malformed tool call (unparseable arguments, schema mismatch) shall return a structured error to the model. After 3 consecutive malformed calls the step fails with `MALFORMED_TOOL_CALLS`. **[SPEC-PROPOSED: 3]**
-- **AC-21** The step fails with `MAX_TURNS` or `TIMEOUT` when the role's `max_turns` or `timeout_s` is exceeded.
+- **AC-21** The step fails with `MAX_TURNS` or `TIMEOUT` when the role's `max_turns` or `timeout_s` is exceeded. To help local models converge without burning turns, `ModelSession` injects a concise steering `hint` into tool results when the same tool error repeats consecutively (2+ times) or when ≤2 turns remain, and attaches recent tool errors to `MAX_TURNS` so production orchestration can route `MAX_TURNS` through bounded retry/BLOCKED transitions (AC-100) rather than aborting the CLI.
 - **AC-22** Plain text output from a model shall never be used as a deliverable. Deliverables are accepted only through terminal tools (`submit_instructions`, `submit_done`, `submit_report`, etc.).
 - **AC-23** Every request, response, tool call, tool result, token count and duration shall be appended to the round's `trace.jsonl`.
 - **AC-107** `ModelSession` shall write incremental trace entries to `trace.jsonl` so trace file size scales linearly ($O(T)$) with the number of turns rather than duplicating full prior conversation history and tool schemas on every turn (recording initial system messages and tool definitions once, and per-turn delta messages thereafter). Every response trace entry shall record normalized `prompt_tokens`, `completion_tokens`, and `total_tokens` (extracted from endpoint `usage` when present, or `null` when absent) alongside monotonic `duration_ms`. **[SPEC-PROPOSED]**
@@ -235,6 +235,9 @@ Mode: plan the round.
    - gives, for each criterion, the behaviour its tests must prove, using
      SPEC wording;
    - restricts write_paths to what the task needs, within {implementer_write_paths};
+     include package `__init__.py` files (or a package glob like `src/pkg/**`)
+     whenever symbols must be importable from that package, and ensure every
+     import path mentioned in `tests_required` is writable via `write_paths`;
    - states the done conditions;
    - for rework, includes the human's note verbatim and says what must change.
 ```
@@ -317,20 +320,51 @@ Project: {project_alias}. Task: {task_id}. Round: {round}. Stage: {stage}.
 ```
 
 **`implementer.red.md`**
-```markdown
+````markdown
 Stage: RED. Write failing tests for every criterion in the packet.
-Each new test must fail because the behaviour is not implemented yet
-(assertion error or NotImplementedError), not because of syntax, import or
-collection errors. Do not change existing tests unless the packet says so.
-Do not write implementation code.
-{previous_failure}
+Workflow:
+1. Write test file(s) under test_paths ONLY. Even if the packet lists
+   production paths (such as `src/...`) in `write_paths`, those paths are
+   for stage GREEN only—never write production code during RED.
+2. Each new test must fail because the behaviour is not implemented yet
+   (AssertionError or NotImplementedError), not because of syntax, import,
+   or collection errors. Do not change existing tests unless the packet says so.
+3. Optionally call `run_tests` to confirm pytest collects your tests and they
+   fail with AssertionError/NotImplementedError.
+4. As soon as your failing tests are written, call `submit_done(stage="RED")`.
+
+When a target module or symbol does not exist yet, guard the import inside
+`try/except ImportError` (setting the symbol to `None`) and assert it is not
+`None` and behaves as specified. Never define fake target classes or stubs in
+the test file to make tests pass.
+
+Example RED test for a symbol that does not exist yet:
+```python
+try:
+    from mypkg.exceptions import MyError
+except ImportError:
+    MyError = None
+
+def test_my_error_is_exception():
+    assert MyError is not None, "MyError must be defined in mypkg.exceptions"
+    assert issubclass(MyError, Exception)
 ```
+{previous_failure}
+````
 
 **`implementer.green.md`**
 ```markdown
 Stage: GREEN. Write the minimum code that makes all tests pass, within the
 packet's write_paths. Frozen tests (do not modify): {frozen_tests}.
 Keep existing tests passing. Do not remove or skip tests.
+Workflow:
+1. Read the frozen tests first so your implementation matches their exact
+   imports, symbols, and assertions.
+2. Implement the code under the packet's write_paths.
+3. Call `run_tests` and verify that all tests pass (returncode 0) before
+   calling `submit_done(stage="GREEN")`. If a frozen test fails because it
+   imports a path outside your `write_paths` or contradicts SPEC.md, call
+   `object_to_test` instead of submitting failing tests.
 {previous_failure}
 ```
 
@@ -350,13 +384,18 @@ Your rules:
   the behaviour SPEC describes, not just that they pass.
 - Check scope: changes outside the packet's purpose are findings.
 - Score each rubric dimension ({rubric}) from 0 to 100 and give an overall
-  score from 0 to 100. Every score needs a justification that cites criterion
-  IDs, files or finding IDs.
+  score from 0 to 100. Every score needs a justification and a non-empty `refs`
+  list citing criterion IDs (e.g. "AC-1"), repo-relative file paths (e.g.
+  "src/app.py" or "src/app.py:10"), or finding IDs (e.g. "F-1").
+- Every in-scope criterion ID MUST appear as an entry in at least one
+  `rubric[*].refs` or in `overall_refs` (citing it only in prose justification
+  is not sufficient for validation).
 - Severity: blocking (criterion not met, wrong behaviour, failing or missing
   test, contract violation), major (weak test, maintainability risk), minor.
 - The verdict is fail if any finding is blocking or the overall score is below
   {min_score}; otherwise pass.
 - Cite files and lines exactly as they appear in the diff.
+- Previous validation failure (if retrying): {previous_failure}
 - Finish by calling submit_report. Text outside tool calls is ignored.
 ```
 
@@ -375,10 +414,10 @@ Your rules:
 | `read_file(path)` | ✓ | ✓ | ✓ | Path inside target repo |
 | `list_dir(path)` | ✓ | ✓ | ✓ | Path inside target repo |
 | `write_file(path, content)` | | ✓ | | Path matches `write_paths.implementer`; RED: only `test_paths`; GREEN: not frozen tests |
-| `run_tests(selection?)` | | ✓ | | Runs `test_command`; result informational only (§9.4) |
+| `run_tests(selection?)` | | ✓ | | Runs `test_command`; result informational only (§9.4); in RED includes stage-aware hints for collection/pass/fail exit codes |
 | `read_evidence()` | ✓ | | ✓ | Returns Gatekeep's evidence for the round |
 | `object_to_test(test_id, criterion_id, reason)` | | ✓ | | Test and criterion exist |
-| `submit_done(stage)` | | ✓ | | Terminal for RED / GREEN |
+| `submit_done(stage)` | | ✓ | | Terminal for RED / GREEN; in RED preflights `pytest --collect-only` and rejects collection/import errors in-turn |
 | `submit_report(report)` | | | ✓ | Terminal; schema §10.1 |
 | `create_branch(name)` | ✓ | | | §11.1 |
 | `checkout_branch(name)` | ✓ | | | Branch exists and belongs to current task |
@@ -436,7 +475,7 @@ Side states: BLOCKED, AWAIT_CONTRACTS, REBASELINE, INTERRUPTED, ABANDONED, SUPER
 - **AC-97** Reaching `GATE` shall render the summary from persisted evidence and review artifacts. `accept` shall execute the complete journaled AC-52-to-AC-58 sequence; `reject` shall write the decision, commit round code and audit artifacts, and create next-round instructions. Merely changing the persisted state does not satisfy either command. **[SPEC-PROPOSED]**
 - **AC-98** A production run interrupted after any completed transition or gate substep shall resume through the orchestrator, detect and skip completed external side effects, and produce the same final repository state as an uninterrupted run without duplicate model deliverables, TODO/MEMORY mutations, commits, or merges. **[SPEC-PROPOSED]**
 - **AC-99** A scripted loopback-endpoint integration test shall exercise `run <alias>` through all three production roles using real repository file tools, Gatekeep-owned pytest, worktree/Git operations, evidence, review routing, a human gate, and accept/reject handling. The test shall assert the final repository state and audit artifacts rather than only individual helper results. **[SPEC-PROPOSED]**
-- **AC-100** Every production failure and retry outcome shall be represented by an explicit, persisted state transition: RED_VERIFY failure returns to RED until the RED limit/no-progress rule requires BLOCKED; GREEN_VERIFY failure returns to GREEN until the GREEN limit/no-progress rule requires BLOCKED; REVIEW invalid/invalid-no-progress returns to REVIEW until the review limit requires BLOCKED; valid RED/GREEN findings transition to RED/GREEN respectively; spec gaps transition to BLOCKED; and mixed incompatible routes transition to BLOCKED for human resolution. The orchestrator shall reject a run when a required state handler is missing before advancing the current state. **[SPEC-PROPOSED]**
+- **AC-100** Every production failure and retry outcome shall be represented by an explicit, persisted state transition: RED_VERIFY failure returns to RED until the RED limit/no-progress rule requires BLOCKED; GREEN_VERIFY failure returns to GREEN until the GREEN limit/no-progress rule requires BLOCKED; REVIEW invalid/invalid-no-progress returns to REVIEW until the review limit requires BLOCKED; `MAX_TURNS` in RED, GREEN, or REVIEW routes through the stage's bounded retry/BLOCKED transition (and in INSTRUCT transitions to BLOCKED) with recent tool errors recorded in `last_failure`; valid RED/GREEN findings transition to RED/GREEN respectively, forwarding blocking findings into `last_failure` and—on `review_to_red`—restoring non-test worktree files to `HEAD` (preserving `tests/`) so RED_VERIFY checks only test changes; spec gaps transition to BLOCKED; and mixed incompatible routes transition to BLOCKED for human resolution. The orchestrator shall reject a run when a required forward state handler is missing before advancing the current state. **[SPEC-PROPOSED]**
 - **AC-101** The CLI shall expose and execute every §16 recovery and proposal command: `proposal apply|reject|defer`, `resume`, `rewind`, `restart`, and `abandon`. Each command shall use its production orchestrator/service, require and journal `--note` where §13.4 requires it, validate persisted state and fingerprints, execute the documented Git/filesystem behavior, and return a clear terminal state; helper-only implementations do not satisfy this criterion. **[SPEC-PROPOSED]**
 - **AC-102** A production `raise_spec_question`, upheld test objection, BLOCKED resume with changed contracts, or applied/rejected/deferred proposal shall enter the correct persisted workflow: BLOCKED evidence shall be shown; human contract changes shall be committed separately; rebaseline shall compute and persist impact; selective unfreeze shall apply; REBASELINE/INSTRUCT/RED/GREEN/SUPERSEDED continuation shall be selected from the impact result; and the final gate shall include the contract diff and impact report. **[SPEC-PROPOSED]**
 - **AC-103** A production SIGINT, timeout, process death, or explicit interruption shall persist `INTERRUPTED` with the last checkpoint and release the repository lock. Resume shall reconstruct the interrupted state, re-run any incomplete model step from the checkpoint after discarding partial output, and skip completed external gate/recovery side effects. Termination at every persisted transition and each ACCEPTING step shall produce the same final repository state as an uninterrupted run. **[SPEC-PROPOSED]**
@@ -458,7 +497,7 @@ human_notes: "..."          # from the previous rejection, if any
 notes: "..."
 ```
 
-- **AC-29** A packet is valid only if: every criterion is assigned to the task in TODO.md; every criterion has at least one `tests_required` entry; `write_paths` is a subset of the configured implementer write paths; and, for rework rounds, the human's rejection note is included verbatim.
+- **AC-29** A packet is valid only if: every criterion is assigned to the task in TODO.md; every criterion has at least one `tests_required` entry; `write_paths` is a subset of the configured implementer write paths; and, for rework rounds, the human's rejection note is included verbatim. When a packet lists non-test Python files in `write_paths`, Gatekeep automatically includes sibling package `__init__.py` files that fall within `write_paths.implementer` so package-root exports are not deadlocked in GREEN.
 
 ### 8.3 Loop limits and no-progress (FR-15)
 
@@ -485,12 +524,12 @@ notes: "..."
 
 ### 9.2 RED verification
 
-- **AC-37** RED passes only if: (a) the diff since INSTRUCT touches only `test_paths`; (b) every new or changed test is collected; (c) every new test fails with an assertion error or `NotImplementedError`, not a collection, import or syntax error; (d) all pre-existing tests still pass; (e) every criterion in the packet is referenced by at least one new test (by name or a marker such as `@pytest.mark.criterion("AC-31")`) **[SPEC-PROPOSED: marker]**.
+- **AC-37** RED passes only if: (a) the diff since INSTRUCT touches only `test_paths`; (b) every new or changed pytest test module (`test_*.py` / `*_test.py` under `test_paths`, matching class-based tests and test suites with or without `tests/__init__.py`) is collected, while non-test helper/package files such as `tests/__init__.py` and `conftest.py` remain allowed and frozen; (c) every new test fails with an assertion error or `NotImplementedError`, not a collection, import or syntax error; (d) all pre-existing tests still pass; (e) every criterion in the packet is referenced by at least one new test (by name or a marker such as `@pytest.mark.criterion("AC-31")`) **[SPEC-PROPOSED: marker]**. On failure, Gatekeep includes bounded pytest output in `last_failure` for the retry.
 - **AC-38** On pass, Gatekeep shall record SHA-256 hashes of each test file touched in RED (the freeze) in evidence.
 
 ### 9.3 GREEN verification
 
-- **AC-39** GREEN passes only if: (a) all frozen test files match their recorded hashes; (b) all tests pass; (c) the diff touches only the packet's `write_paths`; (d) no pre-existing test was removed or skipped.
+- **AC-39** GREEN passes only if: (a) all frozen test files match their recorded hashes; (b) all tests pass; (c) the diff touches only the packet's `write_paths`; (d) no pre-existing test was removed or skipped. On failure, Gatekeep records the actual failing testcase IDs from JUnit XML and bounded pytest output in `last_failure` for the retry.
 
 ### 9.4 Evidence record
 
