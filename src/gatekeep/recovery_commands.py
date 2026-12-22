@@ -7,7 +7,10 @@ import subprocess
 
 from gatekeep.persistence import TaskJournal, TaskStateStore
 from gatekeep.projects import RegisteredProject
-from gatekeep.rebaseline_orchestration import RebaselineOrchestrator
+from gatekeep.rebaseline_orchestration import (
+    RebaselineOrchestrationError,
+    RebaselineOrchestrator,
+)
 
 
 class RecoveryCommandError(Exception):
@@ -84,20 +87,28 @@ class RecoveryCommands:
             except RecoveryCommandError:
                 author = "Human Reviewer"
             try:
-                BlockedWorkflow(
+                applied = BlockedWorkflow(
                     self._worktree(),
                     self.state_file,
                     self.journal_file,
                 ).apply_proposal(proposal, author)
-            except BlockedWorkflowError as error:
+            except (
+                BlockedWorkflowError,
+                RebaselineOrchestrationError,
+            ) as error:
                 raise RecoveryCommandError(str(error)) from error
+            result_state = applied.state
             commit = self._git("rev-parse", "HEAD")
         else:
-            RebaselineOrchestrator(
-                self._worktree(),
-                self.state_file,
-                proposal.parent.parent.parent,
-            ).decide_proposal(proposal, decision)
+            try:
+                RebaselineOrchestrator(
+                    self._worktree(),
+                    self.state_file,
+                    proposal.parent.parent.parent,
+                ).decide_proposal(proposal, decision)
+            except RebaselineOrchestrationError as error:
+                raise RecoveryCommandError(str(error)) from error
+            result_state = "GATE"
             commit = None
         self._journal(
             "proposal_decision",
@@ -105,7 +116,7 @@ class RecoveryCommands:
             decision=decision,
         )
         return RecoveryCommandResult(
-            state="GATE",
+            state=result_state,
             branch=str(state.get("branch", "")),
             commit=commit,
         )

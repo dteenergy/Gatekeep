@@ -218,12 +218,23 @@ class BlockedWorkflow:
         if not human_author.strip():
             raise BlockedWorkflowError("human author is required")
         proposal = Path(proposal_file)
-        orchestrator = RebaselineOrchestrator(
-            self.repo,
-            self.state_file,
-            proposal.parent.parent.parent,
+        try:
+            proposal_text = proposal.read_text(encoding="utf-8")
+        except OSError as error:
+            raise BlockedWorkflowError(
+                f"cannot read proposal {proposal}: {error}"
+            ) from error
+        status_match = re.search(
+            r"^status: (open|applied|rejected)\s*$",
+            proposal_text,
+            flags=re.MULTILINE,
         )
-        orchestrator.decide_proposal(proposal, "apply")
+        if status_match is None:
+            raise BlockedWorkflowError(f"proposal lacks status: {proposal}")
+        if status_match.group(1) != "open":
+            raise BlockedWorkflowError(
+                f"proposal {proposal.stem} is already {status_match.group(1)}"
+            )
         metadata = self._parse_proposal(proposal)
         from gatekeep.safety import PathSafetyError, resolve_repo_path
 
@@ -232,10 +243,13 @@ class BlockedWorkflow:
         except PathSafetyError as error:
             raise BlockedWorkflowError(str(error)) from error
         diff = str(metadata["diff"])
-        updated = self._apply_unified_diff(
-            target.read_text(encoding="utf-8"),
-            diff,
-        )
+        try:
+            current_text = target.read_text(encoding="utf-8")
+        except OSError as error:
+            raise BlockedWorkflowError(
+                f"cannot read target {target}: {error}"
+            ) from error
+        updated = self._apply_unified_diff(current_text, diff)
         target.write_text(updated, encoding="utf-8")
         email = (
             re.sub(
@@ -245,7 +259,7 @@ class BlockedWorkflow:
             ).strip(".")
             or "human"
         ) + "@localhost"
-        self._git("add", str(metadata["file"]))
+        self._git("add", "--", str(metadata["file"]))
         self._git(
             "-c",
             f"user.name={human_author}",
@@ -256,6 +270,12 @@ class BlockedWorkflow:
             "contracts: human revision for "
             f"{self._state().get('task_id', 'task')}",
         )
+        orchestrator = RebaselineOrchestrator(
+            self.repo,
+            self.state_file,
+            proposal.parent.parent.parent,
+        )
+        orchestrator.decide_proposal(proposal, "apply")
         self._persist(
             {
                 "state": "BLOCKED",

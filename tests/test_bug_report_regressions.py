@@ -286,3 +286,73 @@ def test_spec_parser_bisect_boundaries_and_truncate_text(tmp_path: Path) -> None
     truncated = _truncate_text("a" * 10000, 32)
     assert truncated.startswith("a" * 32)
     assert "truncated to 32 bytes" in truncated
+
+
+def test_failed_proposal_apply_leaves_status_open_and_success_returns_blocked(
+    git_repo: Path,
+    tmp_path: Path,
+) -> None:
+    (git_repo / "SPEC.md").write_text("old\n", encoding="utf-8")
+    _git(git_repo, "add", ".")
+    _git(git_repo, "commit", "-qm", "baseline")
+    home = tmp_path / "home"
+    project = add_project(
+        home / "registry.json",
+        git_repo,
+        "app",
+        _git(git_repo, "rev-list", "--max-parents=0", "HEAD"),
+        None,
+    )
+    state_file = home / "projects" / project.project_id / "state.json"
+    state_file.parent.mkdir(parents=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "GATE",
+                "task_id": "T001",
+                "round": 1,
+                "branch": "feature/Phase1-T001-task",
+                "worktree": str(git_repo),
+            }
+        ),
+        encoding="utf-8",
+    )
+    proposals_dir = git_repo / ".gatekeep" / "T001" / "round-1" / "proposals"
+    proposals_dir.mkdir(parents=True)
+    bad_proposal = proposals_dir / "P-BAD.md"
+    bad_proposal.write_text(
+        "# Contract Proposal P-BAD\n\n"
+        "status: open\n"
+        "file: SPEC.md\n"
+        "reason: Stale\n"
+        "criterion_ids: AC-1\n\n"
+        "```diff\n@@\n-missing\n+new\n```\n",
+        encoding="utf-8",
+    )
+    commands = RecoveryCommands(project, state_file, state_file.parent / "events.jsonl")
+    with pytest.raises(RecoveryCommandError, match="no longer applies"):
+        commands.proposal("P-BAD", "apply")
+    assert "status: open" in bad_proposal.read_text(encoding="utf-8")
+
+    good_proposal = proposals_dir / "P-GOOD.md"
+    good_proposal.write_text(
+        "# Contract Proposal P-GOOD\n\n"
+        "status: open\n"
+        "file: SPEC.md\n"
+        "reason: Clarify\n"
+        "criterion_ids: AC-1\n\n"
+        "```diff\n@@\n-old\n+new\n```\n",
+        encoding="utf-8",
+    )
+    applied = commands.proposal("P-GOOD", "apply")
+    assert applied.state == "BLOCKED"
+    assert applied.commit is not None
+    assert "status: applied" in good_proposal.read_text(encoding="utf-8")
+
+    # Re-deciding an already-applied proposal raises RecoveryCommandError cleanly
+    state_data = json.loads(state_file.read_text(encoding="utf-8"))
+    state_data["state"] = "GATE"
+    state_file.write_text(json.dumps(state_data), encoding="utf-8")
+    with pytest.raises(RecoveryCommandError, match="already applied"):
+        commands.proposal("P-GOOD", "reject")

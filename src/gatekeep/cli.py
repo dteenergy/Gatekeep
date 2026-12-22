@@ -562,6 +562,7 @@ def _dispatch(
     elif arguments.command == "accept":
         lock = acquire_lock_file(Path(project.path), socket.gethostname())
         try:
+            state = _read_state(state_file)
             accept_round(project.alias, str(state.get("state")))
             result = _gate_transaction(
                 project,
@@ -578,6 +579,7 @@ def _dispatch(
     elif arguments.command == "reject":
         lock = acquire_lock_file(Path(project.path), socket.gethostname())
         try:
+            state = _read_state(state_file)
             decision = reject_round(
                 project.alias,
                 str(state.get("state")),
