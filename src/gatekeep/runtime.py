@@ -1162,6 +1162,11 @@ _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
                             "justification": {"type": "string"},
                             "refs": {
                                 "type": "array",
+                                "description": (
+                                    "Criterion IDs (e.g. 'AC-1'), repo-relative file paths "
+                                    "(e.g. 'src/app.py' or 'src/app.py:10'), or finding IDs "
+                                    "(e.g. 'F-1')."
+                                ),
                                 "items": {"type": "string"},
                             },
                         },
@@ -1177,6 +1182,10 @@ _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
                 "overall_justification": {"type": "string"},
                 "overall_refs": {
                     "type": "array",
+                    "description": (
+                        "Criterion IDs (e.g. 'AC-1') and/or repo-relative file paths; "
+                        "every in-scope criterion ID must appear in rubric[*].refs or overall_refs."
+                    ),
                     "items": {"type": "string"},
                 },
                 "findings": {

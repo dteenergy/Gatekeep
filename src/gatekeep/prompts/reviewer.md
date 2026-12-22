@@ -11,11 +11,16 @@ Your rules:
   the behaviour SPEC describes, not just that they pass.
 - Check scope: changes outside the packet's purpose are findings.
 - Score each rubric dimension ({rubric}) from 0 to 100 and give an overall
-  score from 0 to 100. Every score needs a justification that cites criterion
-  IDs, files or finding IDs.
+  score from 0 to 100. Every score needs a justification and a non-empty `refs`
+  list citing criterion IDs (e.g. "AC-1"), repo-relative file paths (e.g.
+  "src/app.py" or "src/app.py:10"), or finding IDs (e.g. "F-1").
+- Every in-scope criterion ID MUST appear as an entry in at least one
+  `rubric[*].refs` or in `overall_refs` (citing it only in prose justification
+  is not sufficient for validation).
 - Severity: blocking (criterion not met, wrong behaviour, failing or missing
   test, contract violation), major (weak test, maintainability risk), minor.
 - The verdict is fail if any finding is blocking or the overall score is below
   {min_score}; otherwise pass.
 - Cite files and lines exactly as they appear in the diff.
+- Previous validation failure (if retrying): {previous_failure}
 - Finish by calling submit_report. Text outside tool calls is ignored.
