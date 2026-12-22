@@ -28,12 +28,13 @@ def estimate_prompt_tokens(text: str) -> int:
     return max(1, character_estimate, byte_estimate)
 
 
-def validate_prompt_size(
-    prompt: str,
+def validate_prompt_length(
+    char_length: int,
+    byte_length: int,
     num_ctx: int,
     reserved_output_tokens: int,
 ) -> int:
-    """Return estimated prompt tokens or raise CONTEXT_OVERFLOW."""
+    """Return estimated prompt tokens from precomputed lengths or raise CONTEXT_OVERFLOW."""
     if num_ctx < 1:
         raise PromptGuardError(
             "CONTEXT_OVERFLOW: num_ctx must be positive"
@@ -43,7 +44,10 @@ def validate_prompt_size(
             "CONTEXT_OVERFLOW: reserved_output_tokens cannot be negative"
         )
 
-    estimated = estimate_prompt_tokens(prompt)
+    if char_length == 0 and byte_length == 0:
+        estimated = 0
+    else:
+        estimated = max(1, (char_length + 3) // 4, (byte_length + 3) // 4)
     available = num_ctx - reserved_output_tokens
     if estimated > available:
         raise PromptGuardError(
@@ -51,3 +55,17 @@ def validate_prompt_size(
             f"exceed available context {available}"
         )
     return estimated
+
+
+def validate_prompt_size(
+    prompt: str,
+    num_ctx: int,
+    reserved_output_tokens: int,
+) -> int:
+    """Return estimated prompt tokens or raise CONTEXT_OVERFLOW."""
+    return validate_prompt_length(
+        len(prompt),
+        _utf8_byte_length(prompt) if prompt else 0,
+        num_ctx,
+        reserved_output_tokens,
+    )

@@ -4,7 +4,8 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
-from typing import Mapping
+import tempfile
+from typing import Iterable, Mapping
 
 from gatekeep.state_validation import (
     SCHEMA_VERSION,
@@ -33,7 +34,12 @@ class TaskStateStore:
         """Initialize a task state store."""
         self.state_file = Path(state_file)
 
-    def write(self, updates: Mapping[str, object]) -> None:
+    def write(
+        self,
+        updates: Mapping[str, object],
+        *,
+        clear_keys: Iterable[str] = (),
+    ) -> None:
         """Merge updates and atomically replace state.json."""
         existing: dict[str, object] = {}
         if self.state_file.is_file():
@@ -42,18 +48,11 @@ class TaskStateStore:
             except StateValidationError as error:
                 raise PersistenceError(str(error)) from error
 
+        for key in clear_keys:
+            existing.pop(key, None)
         existing.update(updates)
         existing["schema_version"] = SCHEMA_VERSION
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.state_file.with_name(
-            f".{self.state_file.name}.tmp"
-        )
-        with temporary.open("w", encoding="utf-8") as state_stream:
-            json.dump(existing, state_stream, sort_keys=True)
-            state_stream.write("\n")
-            state_stream.flush()
-            os.fsync(state_stream.fileno())
-        temporary.replace(self.state_file)
+        _atomic_write_json(self.state_file, existing)
 
 
 class TaskJournal:
@@ -112,15 +111,31 @@ class ConfigSnapshot:
         """Write the snapshot only on first creation."""
         if self.snapshot_file.is_file():
             return
-        self.snapshot_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.snapshot_file.with_name(
-            f".{self.snapshot_file.name}.tmp"
-        )
         payload = dict(resolved_config)
         payload["schema_version"] = SCHEMA_VERSION
-        with temporary.open("w", encoding="utf-8") as snapshot_stream:
-            json.dump(payload, snapshot_stream, sort_keys=True)
-            snapshot_stream.write("\n")
-            snapshot_stream.flush()
-            os.fsync(snapshot_stream.fileno())
-        temporary.replace(self.snapshot_file)
+        _atomic_write_json(self.snapshot_file, payload)
+
+
+def _atomic_write_json(target: Path, payload: object) -> None:
+    """Atomically write JSON with fsync using a unique temp file."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            tmp_path = Path(stream.name)
+            json.dump(payload, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp_path.replace(target)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise

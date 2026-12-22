@@ -1,5 +1,6 @@
 """Contract parsing for Gatekeep target repositories."""
 
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 import re
 from dataclasses import dataclass
@@ -46,6 +47,15 @@ def parse_spec_criteria(
         ) from error
 
     matches = list(criterion_regex.finditer(text))
+    headings = [
+        (
+            heading_match.start(),
+            len(heading_match.group(0))
+            - len(heading_match.group(0).lstrip("#")),
+        )
+        for heading_match in re.finditer(r"(?m)^#{1,6}[ \t]+.*$", text)
+    ]
+    heading_offsets = [offset for offset, _ in headings]
     criteria: dict[str, str] = {}
 
     for index, match in enumerate(matches):
@@ -62,27 +72,13 @@ def parse_spec_criteria(
         if index + 1 < len(matches):
             boundary = matches[index + 1].start()
 
-        preceding_heading_level = 0
-        for heading_match in re.finditer(
-            r"(?m)^#{1,6}[ \t]+.*$",
-            text[:start],
-        ):
-            heading_text = heading_match.group(0)
-            preceding_heading_level = len(heading_text) - len(
-                heading_text.lstrip("#")
-            )
+        prev_idx = bisect_left(heading_offsets, start) - 1
+        preceding_heading_level = headings[prev_idx][1] if prev_idx >= 0 else 0
 
         if preceding_heading_level:
-            for heading_match in re.finditer(
-                r"(?m)^#{1,6}[ \t]+.*$",
-                text[start:],
-            ):
-                heading_start = start + heading_match.start()
-                heading_text = heading_match.group(0)
-                heading_level = len(heading_text) - len(
-                    heading_text.lstrip("#")
-                )
-                if heading_start > start and heading_level <= preceding_heading_level:
+            next_idx = bisect_right(heading_offsets, start)
+            for heading_start, heading_level in headings[next_idx:]:
+                if heading_level <= preceding_heading_level:
                     boundary = min(boundary, heading_start)
                     break
 

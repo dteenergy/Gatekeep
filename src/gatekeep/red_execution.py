@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import hashlib
+from fnmatch import fnmatch
 import os
 from pathlib import Path
 import subprocess
@@ -141,6 +142,15 @@ class RedExecutor:
         )
 
 
+def _matches_test_path(path: str, pattern: str) -> bool:
+    """Return whether a normalized repo-relative path matches a test_paths glob."""
+    normalized = pattern.replace("\\", "/").rstrip("/")
+    if normalized.endswith("/**"):
+        prefix = normalized[:-3]
+        return path == prefix or path.startswith(f"{prefix}/")
+    return fnmatch(path, normalized)
+
+
 def _touched_test_files(
     worktree: Path,
     changed_paths: tuple[str, ...],
@@ -151,8 +161,7 @@ def _touched_test_files(
     for relative in changed_paths:
         normalized = relative.replace("\\", "/")
         if not any(
-            normalized == pattern.removesuffix("/**")
-            or normalized.startswith(f"{pattern.removesuffix('/**')}/")
+            _matches_test_path(normalized, pattern)
             for pattern in test_paths
         ):
             raise RedExecutionError(
@@ -176,21 +185,31 @@ def _parse_junit(
         _case_id(case): case
         for case in root.iter("testcase")
     }
+    parent_map = {
+        child: case
+        for case in root.iter("testcase")
+        for child in case
+    }
+    precedence = {"assertion": 1, "notimplemented": 2, "collection": 3}
     collected = True
     for node in root.iter():
         if node.tag not in {"error", "failure"}:
             continue
-        parent = _parent_case(root, node)
+        parent = parent_map.get(node)
         if parent is None:
             collected = False
             continue
         case_id = _case_id(parent)
-        if not any(_test_case_matches(case_id, test) for test in new_tests):
+        matched = next(
+            (test for test in new_tests if _test_case_matches(case_id, test)),
+            None,
+        )
+        if matched is None:
             continue
-        failure_types[next(
-            test for test in new_tests
-            if _test_case_matches(case_id, test)
-        )] = _failure_type(node)
+        candidate = _failure_type(node)
+        existing = failure_types.get(matched)
+        if existing is None or precedence[candidate] > precedence[existing]:
+            failure_types[matched] = candidate
 
     for test in new_tests:
         if test not in failure_types and _find_case(cases, test) is None:
@@ -220,26 +239,21 @@ def _find_case(
     return matches[0] if matches else None
 
 
-def _parent_case(
-    root: ElementTree.Element,
-    node: ElementTree.Element,
-) -> ElementTree.Element | None:
-    """Find the testcase ancestor of a JUnit child."""
-    for candidate in root.iter("testcase"):
-        if node in tuple(candidate):
-            return candidate
-    return None
-
-
 def _test_case_matches(case_id: str, test: str) -> bool:
     """Match a JUnit case against a file or node pytest identifier."""
-    if case_id == test or case_id.endswith(test):
+    if case_id == test or case_id.endswith(f"/{test}"):
         return True
-    case_file = case_id.split("::", 1)[0]
+    case_file, _, case_node = case_id.partition("::")
     test_file, separator, test_node = test.partition("::")
-    if Path(case_file).name != Path(test_file).name:
+    if "/" in test_file:
+        file_matches = (
+            case_file == test_file or case_file.endswith(f"/{test_file}")
+        )
+    else:
+        file_matches = Path(case_file).name == Path(test_file).name
+    if not file_matches:
         return False
-    return not separator or case_id.endswith(f"::{test_node}")
+    return not separator or case_node == test_node
 
 
 def _failure_type(node: ElementTree.Element) -> str:

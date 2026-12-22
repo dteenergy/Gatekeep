@@ -38,7 +38,7 @@ def test_phase10_conformance_invariants(tmp_path: Path) -> None:
 
     def counted_read_text(self: Path, *args: object, **kwargs: object) -> str:
         nonlocal rereads
-        if self == journal.path:
+        if self == journal.journal_file:
             rereads += 1
         return orig_read_text(self, *args, **kwargs)
 

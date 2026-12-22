@@ -4,6 +4,7 @@ import json
 import os
 from enum import Enum
 from pathlib import Path
+import tempfile
 from typing import Mapping
 
 from gatekeep.state_validation import SCHEMA_VERSION
@@ -98,20 +99,31 @@ class TaskEngine:
     ) -> None:
         """Atomically persist the current state and metadata to state.json."""
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary_file = self.state_file.with_name(
-            f".{self.state_file.name}.tmp"
-        )
         payload: dict[str, object] = dict(metadata) if metadata else {}
         payload["schema_version"] = SCHEMA_VERSION
         payload["state"] = self.state.value
         if self.blocked_deliverable:
             payload["blocked_deliverable"] = self.blocked_deliverable
-        with temporary_file.open("w", encoding="utf-8") as state_stream:
-            json.dump(payload, state_stream, sort_keys=True)
-            state_stream.write("\n")
-            state_stream.flush()
-            os.fsync(state_stream.fileno())
-        temporary_file.replace(self.state_file)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self.state_file.parent,
+                prefix=f".{self.state_file.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as state_stream:
+                tmp_path = Path(state_stream.name)
+                json.dump(payload, state_stream, sort_keys=True)
+                state_stream.write("\n")
+                state_stream.flush()
+                os.fsync(state_stream.fileno())
+            tmp_path.replace(self.state_file)
+        except BaseException:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            raise
 
     def advance(
         self,

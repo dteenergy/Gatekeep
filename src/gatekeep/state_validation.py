@@ -55,11 +55,17 @@ def _require_schema(record: object, path: Path, kind: str) -> None:
             f"{path}: {kind} must contain an object"
         )
     try:
-        version = int(record["schema_version"])
+        raw_version = record["schema_version"]
     except KeyError as error:
         raise StateValidationError(
             f"{path}: missing schema_version"
         ) from error
+    if isinstance(raw_version, bool):
+        raise StateValidationError(
+            f"{path}: invalid schema version"
+        )
+    try:
+        version = int(raw_version)
     except (TypeError, ValueError) as error:
         raise StateValidationError(
             f"{path}: invalid schema version"

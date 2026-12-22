@@ -307,14 +307,22 @@ def _run_command(
     state_file = _state_file(paths, project)
     if state_file.is_file():
         state = _read_state(state_file)
-        if state.get("state") not in {
+        active_state = state.get("state")
+        if active_state not in {
             "ACCEPTED",
             "SUPERSEDED",
             "ABANDONED",
         }:
             user_config, project_config = _project_config_paths(repo)
             config = load_config(user_config, project_config)
-            result = ProductionRuntime(project, paths, config).run()
+            if active_state not in {"SELECT", "BRANCH"}:
+                lock = acquire_lock_file(repo, socket.gethostname())
+                try:
+                    result = ProductionRuntime(project, paths, config).run()
+                finally:
+                    lock.release()
+            else:
+                result = ProductionRuntime(project, paths, config).run()
             _print_runtime_result(project, result)
             return
 
@@ -499,31 +507,35 @@ def _dispatch(
         "restart",
         "abandon",
     }:
-        commands = RecoveryCommands(
-            project,
-            state_file,
-            state_file.parent / "events.jsonl",
-        )
-        if arguments.command == "proposal":
-            result = commands.proposal(
-                arguments.proposal_id,
-                arguments.proposal_command,
+        lock = acquire_lock_file(Path(project.path), socket.gethostname())
+        try:
+            commands = RecoveryCommands(
+                project,
+                state_file,
+                state_file.parent / "events.jsonl",
             )
-        elif arguments.command == "resume":
-            result = commands.resume(
-                arguments.note,
-                arguments.checkpoint,
-                arguments.dirty_action,
-            )
-        elif arguments.command == "rewind":
-            result = commands.rewind(
-                arguments.note,
-                arguments.round,
-            )
-        elif arguments.command == "restart":
-            result = commands.restart(arguments.note)
-        else:
-            result = commands.abandon(arguments.note)
+            if arguments.command == "proposal":
+                result = commands.proposal(
+                    arguments.proposal_id,
+                    arguments.proposal_command,
+                )
+            elif arguments.command == "resume":
+                result = commands.resume(
+                    arguments.note,
+                    arguments.checkpoint,
+                    arguments.dirty_action,
+                )
+            elif arguments.command == "rewind":
+                result = commands.rewind(
+                    arguments.note,
+                    arguments.round,
+                )
+            elif arguments.command == "restart":
+                result = commands.restart(arguments.note)
+            else:
+                result = commands.abandon(arguments.note)
+        finally:
+            lock.release()
         print(f"{project.alias}: {result.state}")
         return
     if arguments.command == "show":
@@ -538,38 +550,51 @@ def _dispatch(
             raise GateSummaryError(
                 f"round {arguments.round} is not active for {project.alias}"
             )
-        trace_file = state_file.parent / "trace.jsonl"
+        round_number = int(arguments.round or state.get("round", 1))
+        round_trace = (
+            state_file.parent / "rounds" / str(round_number) / "trace.jsonl"
+        )
+        legacy_trace = state_file.parent / "trace.jsonl"
+        trace_file = round_trace if round_trace.is_file() else legacy_trace
         if not trace_file.is_file():
             raise GateSummaryError("no trace for this task")
         print(trace_file.read_text(encoding="utf-8"), end="")
     elif arguments.command == "accept":
-        accept_round(project.alias, str(state.get("state")))
-        result = _gate_transaction(
-            project,
-            state_file,
-            state,
-        ).accept(
-            "GATE",
-            str(state.get("memory_entry", "")),
-            str(state.get("commit_message", "")),
-        )
+        lock = acquire_lock_file(Path(project.path), socket.gethostname())
+        try:
+            accept_round(project.alias, str(state.get("state")))
+            result = _gate_transaction(
+                project,
+                state_file,
+                state,
+            ).accept(
+                "GATE",
+                str(state.get("memory_entry", "")),
+                str(state.get("commit_message", "")),
+            )
+        finally:
+            lock.release()
         print(f"accepted {project.alias}: {result.state}")
     elif arguments.command == "reject":
-        decision = reject_round(
-            project.alias,
-            str(state.get("state")),
-            arguments.note,
-        )
-        result = _gate_transaction(
-            project,
-            state_file,
-            state,
-        ).reject(
-            "GATE",
-            str(decision["note"]),
-            str(state.get("commit_message", "")),
-            str(state.get("next_instructions", "")),
-        )
+        lock = acquire_lock_file(Path(project.path), socket.gethostname())
+        try:
+            decision = reject_round(
+                project.alias,
+                str(state.get("state")),
+                arguments.note,
+            )
+            result = _gate_transaction(
+                project,
+                state_file,
+                state,
+            ).reject(
+                "GATE",
+                str(decision["note"]),
+                str(state.get("commit_message", "")),
+                str(state.get("next_instructions", "")),
+            )
+        finally:
+            lock.release()
         print(f"rejected {project.alias}: {result.state}")
 
 

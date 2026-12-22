@@ -3,7 +3,9 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
+import tempfile
 from typing import Mapping
 
 from gatekeep.state_validation import (
@@ -65,16 +67,9 @@ class EvidenceRecord:
         evidence_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.parent.mkdir(parents=True, exist_ok=True)
 
-        evidence_tmp = evidence_file.with_name(
-            f".{evidence_file.name}.tmp"
-        )
-        with evidence_tmp.open("w", encoding="utf-8") as evidence_stream:
-            evidence_payload = dict(payload)
-            evidence_payload["schema_version"] = SCHEMA_VERSION
-            json.dump(evidence_payload, evidence_stream, sort_keys=True)
-            evidence_stream.write("\n")
-            evidence_stream.flush()
-        evidence_tmp.replace(evidence_file)
+        evidence_payload = dict(payload)
+        evidence_payload["schema_version"] = SCHEMA_VERSION
+        _atomic_write_json(evidence_file, evidence_payload)
 
         content_hash = hashlib.sha256(
             evidence_file.read_bytes()
@@ -89,11 +84,30 @@ class EvidenceRecord:
         state_payload["evidence_hash"] = content_hash
         state_payload["schema_version"] = SCHEMA_VERSION
 
-        state_tmp = state_file.with_name(f".{state_file.name}.tmp")
-        with state_tmp.open("w", encoding="utf-8") as state_stream:
-            json.dump(state_payload, state_stream, sort_keys=True)
-            state_stream.write("\n")
-            state_stream.flush()
-        state_tmp.replace(state_file)
+        _atomic_write_json(state_file, state_payload)
 
         return cls(content_hash=content_hash)
+
+
+def _atomic_write_json(target: Path, payload: object) -> None:
+    """Atomically write JSON with fsync using a unique temp file."""
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            tmp_path = Path(stream.name)
+            json.dump(payload, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        tmp_path.replace(target)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise

@@ -1,6 +1,7 @@
 """Three-role production runtime wired to the deterministic orchestrator."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import socket
 import signal
 import subprocess
 import sys
+import threading
 from typing import Callable, Mapping
 
 import httpx
@@ -115,6 +117,20 @@ class ProductionRuntime:
                 self.loop_controller.attempts[stage] = int(
                     persisted_counts.get(key, 0)
                 )
+        persisted_history = self.state.get("loop_history", {})
+        if isinstance(persisted_history, dict):
+            for history_stage, previous in persisted_history.items():
+                if not isinstance(previous, dict):
+                    continue
+                self.loop_controller.previous_attempt[history_stage] = (
+                    str(previous.get("diff_hash", "")),
+                    tuple(
+                        sorted(
+                            str(item)
+                            for item in previous.get("failing_tests", ())
+                        )
+                    ),
+                )
         self.preexisting_tests = tuple(
             self._git(
                 self.repo,
@@ -140,6 +156,8 @@ class ProductionRuntime:
             TaskState.REVIEW: self._review_handler,
             TaskState.REVIEW_VALIDATE: self._review_validate_handler,
         }
+        previous_sigint = None
+        installed_sigint = False
         try:
             orchestrator = Orchestrator.from_state_file(
                 self.state_file,
@@ -151,13 +169,17 @@ class ProductionRuntime:
                 None,
             )
             self._interrupt_controller = interrupt_controller
+            initial_state = self._read_state()
             interrupt_controller.current_step = (
-                self._read_state().get("state", "SELECT")
+                initial_state.get("state", "SELECT")
             )
             interrupt_controller.checkpoint = str(
-                self._read_state().get("checkpoint", "")
+                initial_state.get("checkpoint", "")
             )
-            signal.signal(signal.SIGINT, interrupt_controller.signal)
+            if threading.current_thread() is threading.main_thread():
+                previous_sigint = signal.getsignal(signal.SIGINT)
+                signal.signal(signal.SIGINT, interrupt_controller.signal)
+                installed_sigint = True
             try:
                 result = orchestrator.run()
             except (
@@ -187,8 +209,8 @@ class ProductionRuntime:
         finally:
             if self.workspace is not None:
                 self.workspace.close()
-            if "interrupt_controller" in locals():
-                signal.signal(signal.SIGINT, signal.default_int_handler)
+            if installed_sigint:
+                signal.signal(signal.SIGINT, previous_sigint)
 
     def _select_handler(self, state: TaskState) -> str:
         del state
@@ -309,7 +331,8 @@ class ProductionRuntime:
                 "awaiting": "Implementer GREEN",
             }
         )
-        self.workspace.checkpoint("RED_VERIFY")
+        if self.workspace is not None:
+            self.workspace.checkpoint("RED_VERIFY")
         return "red_verified"
 
     def _green_handler(self, state: TaskState) -> str:
@@ -366,7 +389,8 @@ class ProductionRuntime:
                 "awaiting": "Reviewer",
             }
         )
-        self.workspace.checkpoint("GREEN_VERIFY")
+        if self.workspace is not None:
+            self.workspace.checkpoint("GREEN_VERIFY")
         return "green_verified"
 
     def _review_handler(self, state: TaskState) -> str:
@@ -438,7 +462,8 @@ class ProductionRuntime:
                 action=decision.action,
             )
         self._persist({"review_routes": decision.routes})
-        self.workspace.checkpoint("REVIEW_VALIDATE")
+        if self.workspace is not None:
+            self.workspace.checkpoint("REVIEW_VALIDATE")
         return "review_valid"
 
     def _failure_action(
@@ -620,6 +645,7 @@ class ProductionRuntime:
         )
         merged_prompt_hashes.update(prompt.prompt_hashes)
         self._persist({"prompt_hashes": merged_prompt_hashes})
+        current_state["prompt_hashes"] = merged_prompt_hashes
         blocked = BlockedWorkflow(
             self.repo,
             self.state_file,
@@ -645,16 +671,16 @@ class ProductionRuntime:
                 role=role,
                 state=state.value,
                 write_paths=tuple(
-                    self._read_state().get(
+                    current_state.get(
                         "write_paths",
                         self.config.target.write_paths.implementer,
                     )
                 ),
                 test_paths=tuple(self.config.target.test_paths),
                 frozen_tests=tuple(
-                    self._read_state().get("freeze_hashes", {})
+                    current_state.get("freeze_hashes", {})
                 ),
-                evidence=self._read_state(),
+                evidence=current_state,
                 test_command=resolve_test_command(
                     self.config.target.test_command
                 ),
@@ -715,18 +741,24 @@ class ProductionRuntime:
     ) -> dict[str, object]:
         """Store one valid proposal without changing contracts."""
         from gatekeep.proposals import propose_contract_edit, store_contract_proposal
+        from gatekeep.safety import PathSafetyError, resolve_repo_path
+
+        worktree = self._worktree()
+        raw_file = str(arguments["file"])
+        try:
+            resolved = resolve_repo_path(worktree, raw_file)
+        except PathSafetyError as error:
+            raise ToolExecutionError(str(error)) from error
 
         proposal = propose_contract_edit(
-            file=str(arguments["file"]),
+            file=raw_file,
             diff=str(arguments["diff"]),
             reason=str(arguments["reason"]),
             criterion_ids=tuple(
                 str(item) for item in arguments["criterion_ids"]
             ),
             known_criteria=self.criteria,
-            current_text=(
-                self._worktree() / str(arguments["file"])
-            ).read_text(encoding="utf-8"),
+            current_text=resolved.read_text(encoding="utf-8"),
         )
         proposal_id = f"P-{len(tuple(self._proposal_files())) + 1:03d}"
         stored = store_contract_proposal(
@@ -801,8 +833,9 @@ class ProductionRuntime:
             payload,
         )
         review_file = Path(current["review_file"])
+        accepted_date = datetime.now(timezone.utc).date().isoformat()
         memory_entry = (
-            f"\n## {self.task_id} — 2026-12-18 — Accepted\n"
+            f"\n## {self.task_id} — {accepted_date} — Accepted\n"
             f"- Done: completed {', '.join(self.criteria)}\n"
             "- Decisions: none\n"
         )
@@ -858,21 +891,7 @@ class ProductionRuntime:
 
     def _changed_paths(self, worktree: Path) -> tuple[str, ...]:
         """Return tracked and untracked paths changed since base."""
-        output = self._git(
-            worktree,
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-        )
-        paths: list[str] = []
-        for line in output.splitlines():
-            if not line:
-                continue
-            path = line[3:]
-            if " -> " in path:
-                path = path.split(" -> ", 1)[1]
-            paths.append(path)
-        return tuple(sorted(set(paths)))
+        return self._changed_paths_static(worktree)
 
     def _contract_hashes(self) -> dict[str, str]:
         """Hash configured target contracts."""
@@ -951,11 +970,15 @@ class ProductionRuntime:
             capture_output=True,
             text=True,
         )
-        return tuple(
-            line[3:]
-            for line in status.stdout.splitlines()
-            if line
-        )
+        paths: list[str] = []
+        for line in status.stdout.splitlines():
+            if not line:
+                continue
+            path = line[3:]
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1]
+            paths.append(path)
+        return tuple(sorted(set(paths)))
 
     def _read_state(self) -> dict[str, object]:
         """Read persisted task state."""

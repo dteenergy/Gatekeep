@@ -225,7 +225,12 @@ class BlockedWorkflow:
         )
         orchestrator.decide_proposal(proposal, "apply")
         metadata = self._parse_proposal(proposal)
-        target = self.repo / str(metadata["file"])
+        from gatekeep.safety import PathSafetyError, resolve_repo_path
+
+        try:
+            target = resolve_repo_path(self.repo, str(metadata["file"]))
+        except PathSafetyError as error:
+            raise BlockedWorkflowError(str(error)) from error
         diff = str(metadata["diff"])
         updated = self._apply_unified_diff(
             target.read_text(encoding="utf-8"),
@@ -325,14 +330,17 @@ class BlockedWorkflow:
                 "proposal diff is not a supported line replacement"
             )
         removed = removals[0]
-        if removed not in original:
-            raise BlockedWorkflowError(
-                f"proposal diff no longer applies: {removed}"
-            )
-        return original.replace(
-            removed,
-            "\n".join(additions),
-            1,
+        lines = original.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            stripped = line.rstrip("\r\n")
+            if stripped == removed:
+                ending = line[len(stripped):] or "\n"
+                replacement = "\n".join(additions) + ending
+                return "".join(
+                    [*lines[:index], replacement, *lines[index + 1:]]
+                )
+        raise BlockedWorkflowError(
+            f"proposal diff no longer applies: {removed}"
         )
 
     def _git(self, *arguments: str) -> str:

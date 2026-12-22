@@ -131,14 +131,14 @@ def validate_and_route_review(
                     f"review cites nonexistent file or line {location}"
                 )
 
+    for ref in overall_refs:
+        validate_reference(str(ref))
+
     for criterion in in_scope:
         if criterion not in cited_criteria:
             raise ReviewRoutingError(
                 f"review omits in-scope criterion {criterion}"
             )
-
-    for ref in overall_refs:
-        validate_reference(str(ref))
 
     tests_passed = evidence.get("tests_passed")
     for finding in findings_models:

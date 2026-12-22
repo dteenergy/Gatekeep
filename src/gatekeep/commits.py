@@ -1,6 +1,7 @@
 """Commit message validation and gate commit policy."""
 
 from dataclasses import dataclass
+import re
 
 
 class CommitValidationError(Exception):
@@ -59,11 +60,7 @@ class CommitValidator:
             raise CommitValidationError("commit message may not contain git trailers")
 
         body = message.partition("\n\n")[2]
-        imported_criteria = [
-            item
-            for item in body.replace(",", " ").replace(".", " ").split()
-            if item.startswith("AC-")
-        ]
+        imported_criteria = re.findall(r"AC-[0-9]+", body)
         for criterion_id in imported_criteria:
             if criterion_id not in self.criterion_ids:
                 raise CommitValidationError(

@@ -11,7 +11,10 @@ from gatekeep.model_client import (
     RETRYABLE_TRANSPORT_ERRORS,
     build_chat_payload,
 )
-from gatekeep.prompt_guard import PromptGuardError, validate_prompt_size
+from gatekeep.prompt_guard import (
+    PromptGuardError,
+    validate_prompt_length,
+)
 from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
 
 
@@ -62,6 +65,7 @@ class ModelSession:
         self.sleep = sleep
         self.reserved_output_tokens = reserved_output_tokens
         self.request_timeout_s = request_timeout_s
+        self._trace_stream = None
 
     def run(self) -> ModelSessionResult:
         """Execute the production model/tool loop."""
@@ -90,14 +94,17 @@ class ModelSession:
             post_fn = self.post
 
         try:
-            return self._run_loop(
-                started=started,
-                malformed_streak=malformed_streak,
-                turns=turns,
-                messages=messages,
-                post_fn=post_fn,
-            )
+            with self.trace_file.open("a", encoding="utf-8") as trace_stream:
+                self._trace_stream = trace_stream
+                return self._run_loop(
+                    started=started,
+                    malformed_streak=malformed_streak,
+                    turns=turns,
+                    messages=messages,
+                    post_fn=post_fn,
+                )
         finally:
+            self._trace_stream = None
             if owned_transport is not None:
                 owned_transport.close()
 
@@ -112,6 +119,10 @@ class ModelSession:
     ) -> ModelSessionResult:
         """Execute bounded model turns using the active transport."""
         traced_message_count = 0
+        sized_message_count = 0
+        tools_json = json.dumps(list(self.tools), sort_keys=True)
+        prompt_chars = len(tools_json) + 25
+        prompt_bytes = len(tools_json.encode("utf-8")) + 25
         while True:
             if turns >= self.max_turns:
                 self._fail("MAX_TURNS")
@@ -132,16 +143,18 @@ class ModelSession:
                 if self.reserved_output_tokens is not None
                 else min(1024, max(0, self.num_ctx // 4))
             )
-            serialized_prompt = json.dumps(
-                {
-                    "messages": payload["messages"],
-                    "tools": payload["tools"],
-                },
-                sort_keys=True,
-            )
+            if sized_message_count < len(messages):
+                delta_json = json.dumps(
+                    messages[sized_message_count:],
+                    sort_keys=True,
+                )
+                prompt_chars += len(delta_json)
+                prompt_bytes += len(delta_json.encode("utf-8"))
+                sized_message_count = len(messages)
             try:
-                validate_prompt_size(
-                    serialized_prompt,
+                validate_prompt_length(
+                    prompt_chars,
+                    prompt_bytes,
                     num_ctx=self.num_ctx,
                     reserved_output_tokens=reserved,
                 )
@@ -417,8 +430,13 @@ class ModelSession:
 
     def _trace(self, entry: Mapping[str, object]) -> None:
         """Append one JSONL trace entry."""
+        line = json.dumps(dict(entry), sort_keys=True) + "\n"
+        if self._trace_stream is not None:
+            self._trace_stream.write(line)
+            self._trace_stream.flush()
+            return
         with self.trace_file.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(dict(entry), sort_keys=True) + "\n")
+            stream.write(line)
 
     def _fail(self, message: str) -> None:
         """Raise a session failure after recording its error."""

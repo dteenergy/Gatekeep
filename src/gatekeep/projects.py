@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import tempfile
+
+import yaml
 
 from gatekeep.state_validation import (
     SCHEMA_VERSION,
@@ -50,12 +53,45 @@ def _write_registry(
     import json
     registry_path = Path(registry_file)
     registry_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = registry_path.with_name(f".{registry_path.name}.tmp")
-    with temporary.open("w", encoding="utf-8") as registry_stream:
-        json.dump(projects, registry_stream, sort_keys=True)
-        registry_stream.write("\n")
-        registry_stream.flush()
-    temporary.replace(registry_path)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=registry_path.parent,
+            prefix=f".{registry_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as registry_stream:
+            tmp_path = Path(registry_stream.name)
+            json.dump(projects, registry_stream, sort_keys=True)
+            registry_stream.write("\n")
+            registry_stream.flush()
+            os.fsync(registry_stream.fileno())
+        tmp_path.replace(registry_path)
+    except BaseException:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _write_project_yaml(
+    project_file: Path,
+    project_id: str,
+    alias: str,
+    fingerprint: str,
+) -> None:
+    """Write .gatekeep/project.yaml using safe YAML serialization."""
+    payload = {
+        "schema_version": SCHEMA_VERSION,
+        "project_id": project_id,
+        "alias": alias,
+        "fingerprint": fingerprint,
+    }
+    project_file.write_text(
+        yaml.safe_dump(payload, sort_keys=False),
+        encoding="utf-8",
+    )
 
 
 def add_project(
@@ -104,13 +140,7 @@ def add_project(
     gatekeep_dir = repo / ".gatekeep"
     gatekeep_dir.mkdir(parents=True, exist_ok=True)
     project_file = gatekeep_dir / "project.yaml"
-    with project_file.open("w", encoding="utf-8") as project_stream:
-        project_stream.write(
-            f"schema_version: {SCHEMA_VERSION}\n"
-            f"project_id: {project.project_id}\n"
-            f"alias: {alias}\n"
-            f"fingerprint: {fingerprint}\n"
-        )
+    _write_project_yaml(project_file, project.project_id, alias, fingerprint)
 
     return project
 
@@ -214,12 +244,11 @@ def relink_project(
     gatekeep_dir = new_repo / ".gatekeep"
     gatekeep_dir.mkdir(parents=True, exist_ok=True)
     project_file = gatekeep_dir / "project.yaml"
-    project_file.write_text(
-        f"schema_version: {SCHEMA_VERSION}\n"
-        f"project_id: {matched['project_id']}\n"
-        f"alias: {alias}\n"
-        f"fingerprint: {matched['fingerprint']}\n",
-        encoding="utf-8",
+    _write_project_yaml(
+        project_file,
+        matched["project_id"],
+        alias,
+        matched["fingerprint"],
     )
 
     return RegisteredProject(

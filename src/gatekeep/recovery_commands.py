@@ -48,18 +48,57 @@ class RecoveryCommands:
             raise RecoveryCommandError(
                 "proposal decisions are allowed only in GATE"
             )
-        proposal = self._worktree() / ".gatekeep" / str(
-            state["task_id"]
-        ) / f"round-{int(state['round'])}" / "proposals" / f"{proposal_id}.md"
+        if (
+            not proposal_id
+            or "/" in proposal_id
+            or "\\" in proposal_id
+            or ".." in proposal_id
+        ):
+            raise RecoveryCommandError(
+                f"invalid proposal id: {proposal_id}"
+            )
+        proposals_dir = (
+            self._worktree()
+            / ".gatekeep"
+            / str(state["task_id"])
+            / f"round-{int(state['round'])}"
+            / "proposals"
+        )
+        proposal = (proposals_dir / f"{proposal_id}.md").resolve()
+        if not proposal.is_relative_to(proposals_dir.resolve()):
+            raise RecoveryCommandError(
+                f"invalid proposal id: {proposal_id}"
+            )
         if not proposal.is_file():
             raise RecoveryCommandError(
                 f"proposal not found: {proposal_id}"
             )
-        RebaselineOrchestrator(
-            self._worktree(),
-            self.state_file,
-            proposal.parent.parent.parent,
-        ).decide_proposal(proposal, decision)
+        if decision == "apply":
+            from gatekeep.blocked_workflow import (
+                BlockedWorkflow,
+                BlockedWorkflowError,
+            )
+
+            try:
+                author = self._git("config", "user.name") or "Human Reviewer"
+            except RecoveryCommandError:
+                author = "Human Reviewer"
+            try:
+                BlockedWorkflow(
+                    self._worktree(),
+                    self.state_file,
+                    self.journal_file,
+                ).apply_proposal(proposal, author)
+            except BlockedWorkflowError as error:
+                raise RecoveryCommandError(str(error)) from error
+            commit = self._git("rev-parse", "HEAD")
+        else:
+            RebaselineOrchestrator(
+                self._worktree(),
+                self.state_file,
+                proposal.parent.parent.parent,
+            ).decide_proposal(proposal, decision)
+            commit = None
         self._journal(
             "proposal_decision",
             proposal_id=proposal_id,
@@ -68,7 +107,7 @@ class RecoveryCommands:
         return RecoveryCommandResult(
             state="GATE",
             branch=str(state.get("branch", "")),
-            commit=None,
+            commit=commit,
         )
 
     def resume(
@@ -129,7 +168,19 @@ class RecoveryCommands:
                 "state": "INSTRUCT",
                 "round": round_number,
                 "resume_requested": True,
-            }
+            },
+            clear_keys=(
+                "freeze_hashes",
+                "red_result",
+                "green_result",
+                "review_report",
+                "loop_counts",
+                "loop_history",
+                "last_failure",
+                "blocked_deliverable",
+                "evidence_hash",
+                "packet",
+            ),
         )
         return RecoveryCommandResult(
             state="INSTRUCT",
@@ -165,7 +216,20 @@ class RecoveryCommands:
                 "archive_tag": tag,
                 "round": 1,
                 "resume_requested": True,
-            }
+            },
+            clear_keys=(
+                "freeze_hashes",
+                "red_result",
+                "green_result",
+                "review_report",
+                "loop_counts",
+                "loop_history",
+                "last_failure",
+                "blocked_deliverable",
+                "evidence_hash",
+                "packet",
+                "commit",
+            ),
         )
         return RecoveryCommandResult(
             state="SELECT",

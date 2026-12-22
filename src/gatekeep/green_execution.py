@@ -149,13 +149,18 @@ def _skipped_preexisting(
         if case.find("skipped") is None:
             continue
         case_id = _case_id(case)
-        if any(
-            case_id == test
-            or case_id.endswith(test)
-            or case_id.endswith(f"{Path(test).name}::{case.get('name', '')}")
-            for test in preexisting_tests
-        ):
-            return True
+        case_file, _, case_node = case_id.partition("::")
+        for test in preexisting_tests:
+            test_file, separator, test_node = test.partition("::")
+            if "/" in test_file:
+                file_matches = (
+                    case_file == test_file
+                    or case_file.endswith(f"/{test_file}")
+                )
+            else:
+                file_matches = Path(case_file).name == Path(test_file).name
+            if file_matches and (not separator or case_node == test_node):
+                return True
     return False
 
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 import os
 from pathlib import Path
+import posixpath
 import subprocess
 from typing import Callable, Mapping
 
@@ -56,7 +57,10 @@ class ToolExecutor:
         self.state = state
         self.write_paths = tuple(write_paths)
         self.test_paths = tuple(test_paths)
-        self.frozen_tests = tuple(frozen_tests)
+        self.frozen_tests = tuple(
+            posixpath.normpath(path.replace("\\", "/"))
+            for path in frozen_tests
+        )
         self.evidence = dict(evidence or {})
         self.test_command = tuple(test_command)
         self.test_timeout_s = test_timeout_s
@@ -176,7 +180,10 @@ class ToolExecutor:
                 f"contract write protection rejects {Path(relative).name}"
             )
 
-        normalized = relative.replace("\\", "/")
+        normalized = (
+            resolved.relative_to(self.repo_root.expanduser().resolve())
+            .as_posix()
+        )
         if self.state == "RED":
             if not _matches_any(normalized, self.test_paths):
                 raise ToolExecutionError(
@@ -283,6 +290,9 @@ def _decode_truncated_utf8(head: bytes, max_bytes: int) -> str:
 
 def _truncate_text(text: str, max_bytes: int) -> str:
     """Bound UTF-8 text to max_bytes with an explicit truncation notice."""
+    if len(text) > max_bytes:
+        head = text[:max_bytes].encode("utf-8")[:max_bytes]
+        return _decode_truncated_utf8(head, max_bytes)
     encoded = text.encode("utf-8")
     if len(encoded) <= max_bytes:
         return text

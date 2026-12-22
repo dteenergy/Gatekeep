@@ -88,14 +88,15 @@ class RebaselineOrchestrator:
                 "no contract change requires rebaseline"
             )
 
+        changed_contracts = tuple(
+            name
+            for name in current_hashes
+            if recorded_hashes.get(name) != current_hashes.get(name)
+        )
         contract = human_contract_commit(
             task_id,
             human_author,
-            tuple(
-                name
-                for name in current_hashes
-                if recorded_hashes.get(name) != current_hashes.get(name)
-            ),
+            changed_contracts,
         )
         try:
             diff = compute_contract_diff(
@@ -125,7 +126,7 @@ class RebaselineOrchestrator:
         )
         superseded = superseded_task(task_id, current_task_ids)
 
-        self._git("add", "-A")
+        self._git("add", "--", *changed_contracts)
         self._git(
             "-c",
             f"user.name={contract['author']}",
@@ -220,6 +221,10 @@ class RebaselineOrchestrator:
             ),
             status=match.group(1),
         )
+        if proposal.status != "open":
+            raise RebaselineOrchestrationError(
+                f"proposal {proposal.proposal_id} is already {proposal.status}"
+            )
         try:
             decided = decide_contract_proposal(proposal, decision)
         except ProposalError as error:

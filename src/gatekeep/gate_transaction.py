@@ -197,18 +197,24 @@ class GateTransaction:
 
         self._write(round_dir / "next.md", next_instructions)
         self._git("add", str(round_dir / "next.md"))
+        criteria_body = ", ".join(self.criterion_ids)
         next_message = (
             f"{self.task_id}: write next round instructions\n\n"
-            f"AC-97"
+            f"{criteria_body}"
+            if criteria_body
+            else f"{self.task_id}: write next round instructions"
         )
-        CommitValidator(
-            self.task_id,
-            self.criterion_ids,
-        ).validate_commit(
-            next_message,
-            "REJECTING",
-            human_contract_commit=False,
-        )
+        try:
+            CommitValidator(
+                self.task_id,
+                self.criterion_ids,
+            ).validate_commit(
+                next_message,
+                "REJECTING",
+                human_contract_commit=False,
+            )
+        except CommitValidationError as error:
+            raise GateTransactionError(str(error)) from error
         self._git("commit", "-m", next_message)
         commit_id = self._git("rev-parse", "HEAD")
         completed.append("next_instructions")
@@ -411,7 +417,7 @@ class GateTransaction:
             )
         except (OSError, subprocess.CalledProcessError) as error:
             detail = (
-                error.stderr.strip()
+                error.stderr.strip() or error.stdout.strip()
                 if isinstance(error, subprocess.CalledProcessError)
                 else str(error)
             )
