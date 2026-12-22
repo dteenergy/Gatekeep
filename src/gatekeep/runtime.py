@@ -482,10 +482,23 @@ class ProductionRuntime:
             spec_requirement_ids=self.criteria,
         )
         if decision.action != "review_valid":
+            findings = current.get("review_report", {}).get("findings", [])
+            finding_messages = tuple(
+                f"{item.get('id', 'F')}: {item.get('description', '')}"
+                for item in findings
+                if isinstance(item, dict) and item.get("description")
+            )
+            failure_reasons = decision.reasons or finding_messages
+            failure_error = (
+                "; ".join(failure_reasons) if failure_reasons else None
+            )
+            if decision.action == "review_to_red":
+                self._reset_non_test_paths(self._worktree())
             return self._failure_action(
                 TaskState.REVIEW_VALIDATE,
                 diff_hash=self._diff_hash(self._worktree()),
-                failing_tests=decision.reasons,
+                failing_tests=failure_reasons,
+                error=failure_error,
                 action=decision.action,
             )
         self._persist({"review_routes": decision.routes})
@@ -645,6 +658,38 @@ class ProductionRuntime:
             if path.is_file():
                 digest.update(path.read_bytes())
         return digest.hexdigest()
+
+    def _reset_non_test_paths(self, worktree: Path) -> None:
+        """Restore non-test worktree changes to HEAD before routing back to RED."""
+        tracked_output = subprocess.run(
+            ["git", "-C", str(worktree), "ls-files"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        tracked = set(tracked_output.splitlines())
+        for relative in self._changed_paths(worktree):
+            if _path_matches(relative, self.config.target.test_paths):
+                continue
+            if relative in tracked:
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(worktree),
+                        "checkout",
+                        "HEAD",
+                        "--",
+                        relative,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+            else:
+                target = worktree / relative
+                if target.is_file() or target.is_symlink():
+                    target.unlink(missing_ok=True)
 
     def _model_session(
         self,

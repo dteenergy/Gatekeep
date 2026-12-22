@@ -735,3 +735,75 @@ def test_tool_executor_preflights_red_collection_and_adds_run_tests_hint(
     )
     done = executor.execute("submit_done", {"stage": "RED"})
     assert done.terminal is True
+
+
+def test_reset_non_test_paths_restores_src_and_preserves_tests(
+    tmp_path: Path,
+) -> None:
+    from gatekeep.config import load_config
+    from gatekeep.paths import resolve_gatekeep_paths
+    from gatekeep.projects import RegisteredProject
+    from gatekeep.runtime import ProductionRuntime
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "pkg").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "src" / "pkg" / "__init__.py").write_text("# original\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@e.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "T"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+
+    # Simulate GREEN changes + RED test
+    (repo / "src" / "pkg" / "__init__.py").write_text("from .exc import E\n", encoding="utf-8")
+    (repo / "src" / "pkg" / "exc.py").write_text("class E(Exception): pass\n", encoding="utf-8")
+    (repo / "tests" / "test_exc.py").write_text("def test_e(): assert False\n", encoding="utf-8")
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n"
+        "roles:\n"
+        "  coordinator:\n"
+        "    model: test\n"
+        "  implementer:\n"
+        "    model: test\n"
+        "  reviewer:\n"
+        "    model: test\n",
+        encoding="utf-8",
+    )
+    paths = resolve_gatekeep_paths(tmp_path, tmp_path / "state")
+    project = RegisteredProject(
+        project_id="gk-reset",
+        alias="demo",
+        path=str(repo),
+        fingerprint="fp",
+    )
+    state_file = paths.projects_dir / project.project_id / "state.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "REVIEW_VALIDATE",
+                "task_id": "T001",
+                "phase": "Phase1",
+                "round": 1,
+                "criteria": ["AC-1"],
+                "worktree": str(repo),
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime = ProductionRuntime(
+        project=project,
+        paths=paths,
+        config=load_config(config_path),
+    )
+
+    runtime._reset_non_test_paths(repo)
+
+    assert (repo / "src" / "pkg" / "__init__.py").read_text(encoding="utf-8") == "# original\n"
+    assert not (repo / "src" / "pkg" / "exc.py").exists()
+    assert (repo / "tests" / "test_exc.py").is_file()
+    assert runtime._changed_paths(repo) == ("tests/test_exc.py",)
