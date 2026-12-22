@@ -947,7 +947,82 @@ paths, register each with its own `--alias` and inspect them together with
 
 ---
 
-### 12.4 Key Takeaways and Significant Learnings
+### 12.4 Reverting the Project to a Previous State
+
+Depending on whether the task is still in progress or has already been accepted
+into `main`, use one of the following revert paths:
+
+**1. Rewind an active task to an earlier round (preserves history)**
+
+Resets persisted state to `INSTRUCT` at the chosen round, clears loop counters
+and round artifacts, and records the override in `events.jsonl`:
+
+```bash
+gatekeep rewind demo --round 1 --note "re-run round 1 after updating config"
+gatekeep run demo
+```
+
+**2. Restart the active task from round 1 (archives the current branch)**
+
+Tags the current task branch as `gatekeep/archive/<branch>/<n>` so prior work
+remains recoverable in Git, then resets state to `SELECT` at round 1:
+
+```bash
+gatekeep restart demo --note "start T001 fresh after fixing pyproject.toml"
+gatekeep run demo
+```
+
+**3. Abandon an active task without merging into `main`**
+
+Commits `.gatekeep/<task_id>/round-<n>/abandoned.md` on the task branch and
+leaves `main`, `TODO.md`, and `MEMORY.md` unchanged:
+
+```bash
+gatekeep abandon demo --note "deferring T001 until spec is revised"
+```
+
+**4. Revert an already-accepted task on `main`**
+
+Because `accept` fast-forward merges a single round commit into `main` (code,
+checked `TODO.md` item, and appended `MEMORY.md` entry), you can roll it back
+safely with standard Git:
+
+```bash
+cd /path/to/install/signalforge   # or /work/projects/signalforge
+git log --oneline -n 5
+git revert <accepted-commit-sha>
+```
+
+**5. Full reset of a demo repository to an earlier baseline commit**
+
+When iterating on a disposable demo repo (for example, re-running `T001` from a
+clean baseline after testing different models), reset both Git and Gatekeep
+state:
+
+```bash
+cd /path/to/install/signalforge   # or /work/projects/signalforge
+
+# 1. Inspect project ID and remove any leftover Gatekeep worktrees/branches
+gatekeep show demo
+git worktree list
+# If a task worktree still exists:
+git worktree remove --force "$GATEKEEP_HOME/projects/<project-id>/worktrees/T001"
+git branch -D feature/Phase1-T001-task 2>/dev/null || true
+
+# 2. Reset main to the desired baseline commit
+git log --oneline -n 5
+git reset --hard <baseline-commit-sha>
+
+# 3. Clear Gatekeep's project registration and state, then re-register
+gatekeep project remove demo
+rm -rf "$GATEKEEP_HOME/projects/<project-id>"
+gatekeep project add "$PWD" --alias demo
+gatekeep run demo
+```
+
+---
+
+### 12.5 Key Takeaways and Significant Learnings
 
 Running SignalForge end-to-end across three distinct local Ollama models
 exposed several practical requirements and failure modes that are worth keeping
