@@ -52,20 +52,35 @@ class TaskEngine:
     TRANSITIONS: dict[TaskState, dict[str, TaskState]] = {
         TaskState.SELECT: {"eligible": TaskState.BRANCH},
         TaskState.BRANCH: {"branch": TaskState.INSTRUCT},
-        TaskState.INSTRUCT: {"packet": TaskState.RED},
-        TaskState.RED: {"red_done": TaskState.RED_VERIFY},
+        TaskState.INSTRUCT: {
+            "packet": TaskState.RED,
+            "instruct_blocked": TaskState.BLOCKED,
+        },
+        TaskState.RED: {
+            "red_done": TaskState.RED_VERIFY,
+            "red_retry": TaskState.RED,
+            "red_blocked": TaskState.BLOCKED,
+        },
         TaskState.RED_VERIFY: {
             "red_verified": TaskState.GREEN,
             "red_retry": TaskState.RED,
             "red_blocked": TaskState.BLOCKED,
         },
-        TaskState.GREEN: {"green_done": TaskState.GREEN_VERIFY},
+        TaskState.GREEN: {
+            "green_done": TaskState.GREEN_VERIFY,
+            "green_retry": TaskState.GREEN,
+            "green_blocked": TaskState.BLOCKED,
+        },
         TaskState.GREEN_VERIFY: {
             "green_verified": TaskState.REVIEW,
             "green_retry": TaskState.GREEN,
             "green_blocked": TaskState.BLOCKED,
         },
-        TaskState.REVIEW: {"report": TaskState.REVIEW_VALIDATE},
+        TaskState.REVIEW: {
+            "report": TaskState.REVIEW_VALIDATE,
+            "retry_review": TaskState.REVIEW,
+            "review_to_blocked": TaskState.BLOCKED,
+        },
         TaskState.REVIEW_VALIDATE: {
             "review_valid": TaskState.GATE,
             "retry_review": TaskState.REVIEW,

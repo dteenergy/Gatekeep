@@ -16,10 +16,23 @@ from gatekeep.prompt_guard import (
     validate_prompt_length,
 )
 from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
+from gatekeep.tools import ToolRegistry
 
 
 class ModelSessionError(Exception):
     """Raised when a bounded model session cannot complete."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        recent_errors: tuple[str, ...] = (),
+    ) -> None:
+        """Initialize a session error with optional structured context."""
+        super().__init__(message)
+        self.code = code or message
+        self.recent_errors = tuple(recent_errors)
 
 
 @dataclass(frozen=True)
@@ -123,11 +136,15 @@ class ModelSession:
         tools_json = json.dumps(list(self.tools), sort_keys=True)
         prompt_chars = len(tools_json) + 25
         prompt_bytes = len(tools_json.encode("utf-8")) + 25
+        terminal_tools = self._terminal_tool_names()
+        last_error_key: tuple[str, str] | None = None
+        repeated_error_count = 0
+        recent_errors: list[str] = []
         while True:
             if turns >= self.max_turns:
-                self._fail("MAX_TURNS")
+                self._fail("MAX_TURNS", recent_errors=tuple(recent_errors))
             if time.monotonic() - started > self.timeout_s:
-                self._fail("TIMEOUT")
+                self._fail("TIMEOUT", recent_errors=tuple(recent_errors))
 
             turns += 1
             request_started = time.monotonic()
@@ -276,15 +293,34 @@ class ModelSession:
                 try:
                     execution = self.executor.execute(tool_name, arguments)
                 except ToolExecutionError as error:
+                    error_text = str(error)
+                    error_key = (tool_name, error_text)
+                    if error_key == last_error_key:
+                        repeated_error_count += 1
+                    else:
+                        last_error_key = error_key
+                        repeated_error_count = 1
+                    if not recent_errors or recent_errors[-1] != error_text:
+                        recent_errors.append(error_text)
+                        if len(recent_errors) > 3:
+                            recent_errors.pop(0)
+                    error_payload: dict[str, object] = {
+                        "error": (
+                            "not permitted"
+                            if "not permitted" in error_text
+                            else "TOOL_EXECUTION_ERROR"
+                        ),
+                        "detail": error_text,
+                    }
+                    hint = self._steering_hint(
+                        turns=turns,
+                        terminal_tools=terminal_tools,
+                        repeated_error_count=repeated_error_count,
+                    )
+                    if hint:
+                        error_payload["hint"] = hint
                     result_content = json.dumps(
-                        {
-                            "error": (
-                                "not permitted"
-                                if "not permitted" in str(error)
-                                else "TOOL_EXECUTION_ERROR"
-                            ),
-                            "detail": str(error),
-                        },
+                        error_payload,
                         sort_keys=True,
                     )
                     self._trace(
@@ -303,12 +339,23 @@ class ModelSession:
                     )
                     continue
 
+                last_error_key = None
+                repeated_error_count = 0
+                result_payload: dict[str, object] = {
+                    "ok": execution.ok,
+                    "result": execution.result,
+                    "informational": execution.informational,
+                }
+                if not execution.terminal:
+                    hint = self._steering_hint(
+                        turns=turns,
+                        terminal_tools=terminal_tools,
+                        repeated_error_count=0,
+                    )
+                    if hint:
+                        result_payload["hint"] = hint
                 result_content = json.dumps(
-                    {
-                        "ok": execution.ok,
-                        "result": execution.result,
-                        "informational": execution.informational,
-                    },
+                    result_payload,
                     sort_keys=True,
                 )
                 messages.append(
@@ -438,7 +485,48 @@ class ModelSession:
         with self.trace_file.open("a", encoding="utf-8") as stream:
             stream.write(line)
 
-    def _fail(self, message: str) -> None:
+    def _terminal_tool_names(self) -> tuple[str, ...]:
+        """Return terminal tool names exposed to this model session."""
+        names: list[str] = []
+        for tool in self.tools:
+            function = tool.get("function")
+            if not isinstance(function, Mapping):
+                continue
+            name = function.get("name")
+            if isinstance(name, str) and name in ToolRegistry.TERMINAL_TOOLS:
+                names.append(name)
+        return tuple(names)
+
+    def _steering_hint(
+        self,
+        *,
+        turns: int,
+        terminal_tools: tuple[str, ...],
+        repeated_error_count: int,
+    ) -> str:
+        """Build a concise steering hint for stuck loops or low turn budget."""
+        hints: list[str] = []
+        if repeated_error_count >= 2:
+            hints.append(
+                "You repeated the same failing tool call. "
+                "Stop retrying it and choose a different action."
+            )
+        remaining = self.max_turns - turns
+        if 0 < remaining <= 2 and terminal_tools:
+            terminal_list = " or ".join(terminal_tools)
+            hints.append(
+                f"Only {remaining} turn(s) remaining "
+                f"(turn {turns}/{self.max_turns}). "
+                f"Finish your work and call {terminal_list} now."
+            )
+        return " ".join(hints)
+
+    def _fail(
+        self,
+        message: str,
+        *,
+        recent_errors: tuple[str, ...] = (),
+    ) -> None:
         """Raise a session failure after recording its error."""
         self._trace(
             {
@@ -446,4 +534,8 @@ class ModelSession:
                 "error": message,
             }
         )
-        raise ModelSessionError(message)
+        raise ModelSessionError(
+            message,
+            code=message,
+            recent_errors=recent_errors,
+        )

@@ -364,3 +364,250 @@ def test_is_pytest_test_module_excludes_init_and_conftest() -> None:
     assert _is_pytest_test_module("tests/__init__.py") is False
     assert _is_pytest_test_module("tests/conftest.py") is False
     assert _is_pytest_test_module("tests/helpers.py") is False
+
+
+def test_tool_executor_errors_include_stage_recovery_guidance(
+    tmp_path: Path,
+) -> None:
+    from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
+
+    red_executor = ToolExecutor(
+        tmp_path,
+        role="Implementer",
+        state="RED",
+        write_paths=("src/**", "tests/**"),
+        test_paths=("tests/**",),
+    )
+    with pytest.raises(ToolExecutionError) as red_err:
+        red_executor.execute(
+            "write_file",
+            {"path": "src/app.py", "content": "x = 1\n"},
+        )
+    assert "RED" in str(red_err.value)
+    assert "submit_done" in str(red_err.value)
+    assert "tests/**" in str(red_err.value)
+
+    green_executor = ToolExecutor(
+        tmp_path,
+        role="Implementer",
+        state="GREEN",
+        write_paths=("src/**",),
+        test_paths=("tests/**",),
+        frozen_tests=("tests/test_app.py",),
+    )
+    with pytest.raises(ToolExecutionError) as frozen_err:
+        green_executor.execute(
+            "write_file",
+            {"path": "tests/test_app.py", "content": "assert True\n"},
+        )
+    assert "frozen" in str(frozen_err.value)
+    assert "object_to_test" in str(frozen_err.value)
+
+
+def test_model_session_emits_repeated_error_and_turn_budget_hints(
+    tmp_path: Path,
+) -> None:
+    from gatekeep.model_session import ModelSession, ModelSessionError
+    from gatekeep.tool_executor import ToolExecutor
+
+    executor = ToolExecutor(
+        tmp_path,
+        role="Implementer",
+        state="RED",
+        write_paths=("src/**", "tests/**"),
+        test_paths=("tests/**",),
+    )
+    seen_payloads: list[dict[str, object]] = []
+
+    def post(url: str, payload: dict[str, object]) -> object:
+        del url
+        seen_payloads.append(payload)
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": f"call-{len(seen_payloads)}",
+                                "type": "function",
+                                "function": {
+                                    "name": "write_file",
+                                    "arguments": json.dumps(
+                                        {
+                                            "path": "src/app.py",
+                                            "content": "x = 1\n",
+                                        }
+                                    ),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    session = ModelSession(
+        endpoint="http://localhost:11434/v1",
+        model="implementer",
+        messages=({"role": "user", "content": "Write RED tests"},),
+        tools=(
+            {
+                "type": "function",
+                "function": {"name": "submit_done", "parameters": {}},
+            },
+        ),
+        executor=executor,
+        trace_file=tmp_path / "trace.jsonl",
+        max_turns=3,
+        timeout_s=10,
+        post=post,
+    )
+
+    with pytest.raises(ModelSessionError, match="MAX_TURNS") as exc_info:
+        session.run()
+
+    assert exc_info.value.code == "MAX_TURNS"
+    assert exc_info.value.recent_errors
+    assert "outside RED test_paths" in exc_info.value.recent_errors[0]
+
+    # Turn 2 saw turn 1's tool result with remaining-turns hint (3 - 1 = 2)
+    turn2_tool_msg = seen_payloads[1]["messages"][-1]["content"]
+    turn2_data = json.loads(turn2_tool_msg)
+    assert "2 turn(s) remaining" in turn2_data["hint"]
+    assert "submit_done" in turn2_data["hint"]
+
+    # Turn 3 saw turn 2's tool result with BOTH repeated-error and 1-turn hint
+    turn3_tool_msg = seen_payloads[2]["messages"][-1]["content"]
+    turn3_data = json.loads(turn3_tool_msg)
+    assert "repeated the same failing tool call" in turn3_data["hint"]
+    assert "1 turn(s) remaining" in turn3_data["hint"]
+
+
+def test_implementer_red_prompt_renders_with_import_error_example() -> None:
+    from gatekeep.prompts import assemble_prompt
+
+    prompt_dir = Path("src/gatekeep/prompts")
+    rendered = assemble_prompt(
+        prompt_dir / "implementer.md",
+        prompt_dir / "implementer.red.md",
+        "Context",
+        "Task",
+        {
+            "project_alias": "demo",
+            "stage": "RED",
+            "task_id": "T001",
+            "round": 1,
+            "previous_failure": "",
+        },
+    )
+    assert "try:" in rendered.parts[1]
+    assert "except ImportError:" in rendered.parts[1]
+    assert 'submit_done(stage="RED")' in rendered.parts[1]
+
+
+def test_runtime_routes_red_max_turns_to_retry_then_blocked(
+    tmp_path: Path,
+) -> None:
+    from gatekeep.config import load_config
+    from gatekeep.engine import TaskState
+    from gatekeep.model_session import ModelSessionError
+    from gatekeep.paths import resolve_gatekeep_paths
+    from gatekeep.projects import RegisteredProject
+    from gatekeep.runtime import ProductionRuntime
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(
+        ["git", "init", "-b", "main"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+    (repo / "README.md").write_text("demo\n", encoding="utf-8")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "init"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n"
+        "roles:\n"
+        "  coordinator:\n"
+        "    model: test\n"
+        "  implementer:\n"
+        "    model: test\n"
+        "  reviewer:\n"
+        "    model: test\n"
+        "loops:\n"
+        "  red_max: 2\n",
+        encoding="utf-8",
+    )
+    config = load_config(config_path)
+    paths = resolve_gatekeep_paths(tmp_path, tmp_path / "state")
+    project = RegisteredProject(
+        project_id="gk-test",
+        alias="demo",
+        path=str(repo),
+        fingerprint="fp-test",
+    )
+    state_file = paths.projects_dir / project.project_id / "state.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "RED",
+                "task_id": "T001",
+                "phase": "Phase1",
+                "round": 1,
+                "criteria": ["AC-1"],
+                "worktree": str(repo),
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime = ProductionRuntime(
+        project=project,
+        paths=paths,
+        config=config,
+    )
+
+    class _MaxTurnsSession:
+        def run(self) -> object:
+            raise ModelSessionError(
+                "MAX_TURNS",
+                code="MAX_TURNS",
+                recent_errors=("path is outside RED test_paths: src/app.py",),
+            )
+
+    runtime._model_session = lambda **kwargs: _MaxTurnsSession()  # type: ignore[method-assign]
+
+    first_action = runtime._red_handler(TaskState.RED)
+    assert first_action == "red_retry"
+    state_after_first = json.loads(runtime.state_file.read_text(encoding="utf-8"))
+    assert "MAX_TURNS" in state_after_first["last_failure"]["error"]
+    assert "outside RED test_paths" in state_after_first["last_failure"]["error"]
+
+    second_action = runtime._red_handler(TaskState.RED)
+    assert second_action == "red_blocked"
+    state_after_second = json.loads(runtime.state_file.read_text(encoding="utf-8"))
+    assert state_after_second["awaiting"] == "human resume"
+    assert "MAX_TURNS" in state_after_second["blocked_deliverable"]["error"]

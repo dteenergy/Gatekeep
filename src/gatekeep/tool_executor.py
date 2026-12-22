@@ -186,17 +186,28 @@ class ToolExecutor:
         )
         if self.state == "RED":
             if not _matches_any(normalized, self.test_paths):
+                allowed = ", ".join(self.test_paths) or "(none)"
                 raise ToolExecutionError(
-                    f"path is outside RED test_paths: {relative}"
+                    f"path is outside RED test_paths: {relative}. "
+                    "You are in stage RED (tests only). Do NOT write "
+                    "production code yet—implementation happens in GREEN. "
+                    f"Write only under test_paths ({allowed}), guard missing "
+                    "imports with try/except ImportError, then call "
+                    "submit_done(stage='RED')."
                 )
         elif self.state == "GREEN":
             if normalized in self.frozen_tests:
                 raise ToolExecutionError(
-                    f"path is a frozen test: {relative}"
+                    f"path is a frozen test: {relative}. "
+                    "Frozen RED tests cannot be modified in GREEN; fix the "
+                    "implementation under write_paths instead, or call "
+                    "object_to_test if the test contradicts SPEC.md."
                 )
             if not _matches_any(normalized, self.write_paths):
+                allowed = ", ".join(self.write_paths) or "(none)"
                 raise ToolExecutionError(
-                    f"path is outside GREEN write_paths: {relative}"
+                    f"path is outside GREEN write_paths: {relative}. "
+                    f"Allowed write_paths: {allowed}."
                 )
         else:
             raise ToolExecutionError(

@@ -66,15 +66,19 @@ class Orchestrator:
                 )
 
             possible_transitions = self.engine.TRANSITIONS.get(state, {})
-            possible_next_states = set(possible_transitions.values())
-            if possible_next_states and all(
+            forward_next_states = {
+                next_state
+                for next_state in possible_transitions.values()
+                if next_state != state and next_state != TaskState.BLOCKED
+            }
+            if forward_next_states and all(
                 next_state not in self.stop_states
                 and next_state not in self.handlers
-                for next_state in possible_next_states
+                for next_state in forward_next_states
             ):
                 missing = sorted(
                     next_state.value
-                    for next_state in possible_next_states
+                    for next_state in forward_next_states
                     if next_state not in self.stop_states
                 )
                 raise OrchestrationError(

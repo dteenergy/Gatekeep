@@ -246,11 +246,16 @@ class ProductionRuntime:
         return self.workspace.handler(state)
 
     def _instruct_handler(self, state: TaskState) -> str:
-        result = self._model_session(
-            role="Coordinator",
-            state=state,
-            mode="select",
-        ).run()
+        try:
+            result = self._model_session(
+                role="Coordinator",
+                state=state,
+                mode="select",
+            ).run()
+        except ModelSessionError as error:
+            if error.code == "MAX_TURNS":
+                return self._session_failure_action(state, error)
+            raise
         self.packet = dict(result.deliverable["arguments"])
         self._persist(
             {
@@ -265,11 +270,16 @@ class ProductionRuntime:
         return "packet"
 
     def _red_handler(self, state: TaskState) -> str:
-        result = self._model_session(
-            role="Implementer",
-            state=state,
-            mode="red",
-        ).run()
+        try:
+            result = self._model_session(
+                role="Implementer",
+                state=state,
+                mode="red",
+            ).run()
+        except ModelSessionError as error:
+            if error.code == "MAX_TURNS":
+                return self._session_failure_action(state, error)
+            raise
         stage = str(result.deliverable["arguments"].get("stage", ""))
         if stage != "RED":
             raise RuntimeError("Implementer terminal stage is not RED")
@@ -335,11 +345,16 @@ class ProductionRuntime:
         return "red_verified"
 
     def _green_handler(self, state: TaskState) -> str:
-        result = self._model_session(
-            role="Implementer",
-            state=state,
-            mode="green",
-        ).run()
+        try:
+            result = self._model_session(
+                role="Implementer",
+                state=state,
+                mode="green",
+            ).run()
+        except ModelSessionError as error:
+            if error.code == "MAX_TURNS":
+                return self._session_failure_action(state, error)
+            raise
         stage = str(result.deliverable["arguments"].get("stage", ""))
         if stage != "GREEN":
             raise RuntimeError("Implementer terminal stage is not GREEN")
@@ -393,11 +408,16 @@ class ProductionRuntime:
         return "green_verified"
 
     def _review_handler(self, state: TaskState) -> str:
-        result = self._model_session(
-            role="Reviewer",
-            state=state,
-            mode="review",
-        ).run()
+        try:
+            result = self._model_session(
+                role="Reviewer",
+                state=state,
+                mode="review",
+            ).run()
+        except ModelSessionError as error:
+            if error.code == "MAX_TURNS":
+                return self._session_failure_action(state, error)
+            raise
         self.review_report = dict(result.deliverable["arguments"])
         review_file = (
             self.task_dir
@@ -465,6 +485,43 @@ class ProductionRuntime:
             self.workspace.checkpoint("REVIEW_VALIDATE")
         return "review_valid"
 
+    def _session_failure_action(
+        self,
+        state: TaskState,
+        error: ModelSessionError,
+    ) -> str:
+        """Route a bounded model-session failure (e.g. MAX_TURNS) cleanly."""
+        detail = (
+            f"{error.code}: {'; '.join(error.recent_errors)}"
+            if error.recent_errors
+            else str(error)
+        )
+        if state == TaskState.INSTRUCT:
+            self._persist(
+                {
+                    "last_failure": {
+                        "stage": "INSTRUCT",
+                        "error": detail,
+                        "diff_hash": "",
+                        "failing_tests": [detail],
+                    },
+                    "blocked_deliverable": {
+                        "stage": "INSTRUCT",
+                        "error": detail,
+                        "recent_errors": list(error.recent_errors),
+                    },
+                    "awaiting": "human resume",
+                }
+            )
+            return "instruct_blocked"
+        worktree = self._worktree()
+        return self._failure_action(
+            state,
+            diff_hash=self._diff_hash(worktree),
+            failing_tests=(detail,),
+            error=detail,
+        )
+
     def _failure_action(
         self,
         state: TaskState,
@@ -476,8 +533,11 @@ class ProductionRuntime:
     ) -> str:
         """Persist and route one bounded verification failure."""
         stage = {
+            TaskState.RED: "RED",
             TaskState.RED_VERIFY: "RED",
+            TaskState.GREEN: "GREEN",
             TaskState.GREEN_VERIFY: "GREEN",
+            TaskState.REVIEW: "REVIEW",
             TaskState.REVIEW_VALIDATE: "REVIEW",
         }[state]
         current = (
@@ -616,6 +676,28 @@ class ProductionRuntime:
             "rubric": self.config.review.rubric,
             "min_score": self.config.review.min_score,
         }
+        raw_write_paths = tuple(
+            str(path)
+            for path in current_state.get(
+                "write_paths",
+                self.config.target.write_paths.implementer,
+            )
+        )
+        frozen_tests = tuple(current_state.get("freeze_hashes", {}))
+        if state == TaskState.RED:
+            stage_write_files: tuple[str, ...] = tuple(
+                path
+                for path in raw_write_paths
+                if _path_matches(path, self.config.target.test_paths)
+            )
+        elif state == TaskState.GREEN:
+            stage_write_files = tuple(
+                path
+                for path in raw_write_paths
+                if path not in frozen_tests
+            )
+        else:
+            stage_write_files = ()
         context = build_context_bundle(
             role=role,
             mode=mode.upper(),
@@ -624,9 +706,8 @@ class ProductionRuntime:
                 criterion
                 for criterion in self.criteria
             ),
-            frozen_tests=tuple(
-                current_state.get("freeze_hashes", {})
-            ),
+            write_files=stage_write_files,
+            frozen_tests=frozen_tests,
             red_evidence=self.red_result,
         )
         prompt = assemble_prompt(
