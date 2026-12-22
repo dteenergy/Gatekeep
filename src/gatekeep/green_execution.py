@@ -13,6 +13,18 @@ from gatekeep.verifiers import VerificationError, verify_green
 class GreenExecutionError(Exception):
     """Raised when Gatekeep cannot produce valid GREEN evidence."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        failing_tests: tuple[str, ...] = (),
+        output: str = "",
+    ) -> None:
+        """Initialize a GREEN execution error with optional test details."""
+        super().__init__(message)
+        self.failing_tests = tuple(failing_tests)
+        self.output = output
+
 
 @dataclass(frozen=True)
 class GreenExecutionResult:
@@ -122,8 +134,22 @@ class GreenExecutor:
                 preexisting_test_skipped=skipped,
             )
         except VerificationError as error:
+            failing = _failing_tests(Path(junit_xml))
+            combined = "\n".join(
+                part.strip()
+                for part in (completed.stdout, completed.stderr)
+                if part and part.strip()
+            )
+            snippet = combined[-2000:] if combined else ""
+            detail = (
+                f"invalid GREEN result: {error}\n{snippet}"
+                if snippet and completed.returncode != 0
+                else f"invalid GREEN result: {error}"
+            )
             raise GreenExecutionError(
-                f"invalid GREEN result: {error}"
+                detail,
+                failing_tests=failing,
+                output=snippet,
             ) from error
 
         return GreenExecutionResult(
@@ -162,6 +188,21 @@ def _skipped_preexisting(
             if file_matches and (not separator or case_node == test_node):
                 return True
     return False
+
+
+def _failing_tests(junit_xml: Path) -> tuple[str, ...]:
+    """Return sorted failing or errored testcase IDs from a JUnit XML file."""
+    try:
+        root = ElementTree.parse(junit_xml).getroot()
+    except (OSError, ElementTree.ParseError):
+        return ()
+    failing: list[str] = []
+    for case in root.iter("testcase"):
+        if case.find("failure") is not None or case.find("error") is not None:
+            case_id = _case_id(case)
+            if case_id:
+                failing.append(case_id)
+    return tuple(sorted(set(failing)))
 
 
 def _case_id(case: ElementTree.Element) -> str:

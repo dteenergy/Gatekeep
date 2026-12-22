@@ -387,7 +387,7 @@ class ProductionRuntime:
             return self._failure_action(
                 TaskState.GREEN_VERIFY,
                 diff_hash=self._diff_hash(worktree),
-                failing_tests=self.preexisting_tests,
+                failing_tests=error.failing_tests or self.preexisting_tests,
                 error=str(error),
             )
         green_result = {

@@ -611,3 +611,38 @@ def test_runtime_routes_red_max_turns_to_retry_then_blocked(
     state_after_second = json.loads(runtime.state_file.read_text(encoding="utf-8"))
     assert state_after_second["awaiting"] == "human resume"
     assert "MAX_TURNS" in state_after_second["blocked_deliverable"]["error"]
+
+
+def test_green_execution_error_captures_failing_tests_and_pytest_output(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import sys
+    from gatekeep.green_execution import GreenExecutionError, GreenExecutor
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    test_file = repo / "tests" / "test_demo.py"
+    test_file.write_text(
+        "def test_fails_with_clear_reason():\n"
+        "    assert 1 == 2, 'expected_mismatch_marker'\n",
+        encoding="utf-8",
+    )
+    frozen_hash = hashlib.sha256(test_file.read_bytes()).hexdigest()
+    executor = GreenExecutor(
+        worktree=repo,
+        test_command=(sys.executable, "-m", "pytest"),
+        write_paths=("src/**",),
+        frozen_hashes={"tests/test_demo.py": frozen_hash},
+        timeout_s=30,
+    )
+    with pytest.raises(GreenExecutionError) as exc_info:
+        executor.run(
+            changed_paths=(),
+            preexisting_tests=(),
+            junit_xml=tmp_path / "green.xml",
+        )
+    assert "expected_mismatch_marker" in str(exc_info.value)
+    assert exc_info.value.failing_tests == (
+        "tests/test_demo.py::test_fails_with_clear_reason",
+    )
