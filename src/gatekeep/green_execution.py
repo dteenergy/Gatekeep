@@ -207,7 +207,11 @@ def _failing_tests(junit_xml: Path) -> tuple[str, ...]:
 
 def _case_id(case: ElementTree.Element) -> str:
     """Return pytest-style testcase identity from JUnit attributes."""
+    file_attr = case.get("file", "")
     classname = case.get("classname", "")
     name = case.get("name", "")
-    path = classname.replace(".", "/") + ".py" if classname else ""
+    if file_attr:
+        path = file_attr.replace("\\", "/")
+    else:
+        path = classname.replace(".", "/") + ".py" if classname else ""
     return f"{path}::{name}" if path else name

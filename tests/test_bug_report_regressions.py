@@ -659,3 +659,35 @@ def test_expand_package_init_paths_adds_sibling_init_within_scope() -> None:
     assert "src/signalforge/__init__.py" in expanded
     assert "tests/__init__.py" not in expanded
     assert expanded[0] == "src/signalforge/exceptions.py"
+
+
+def test_red_executor_collects_class_based_tests_without_tests_init(
+    tmp_path: Path,
+) -> None:
+    import sys
+    from gatekeep.red_execution import RedExecutor
+
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    # Intentionally NO tests/__init__.py and class-based pytest tests
+    (repo / "tests" / "test_exceptions.py").write_text(
+        "class TestExceptions:\n"
+        "    def test_vector_drift_error(self):\n"
+        "        assert False, 'not implemented yet'\n",
+        encoding="utf-8",
+    )
+    result = RedExecutor(
+        worktree=repo,
+        test_command=(sys.executable, "-m", "pytest"),
+        test_paths=("tests/**",),
+        packet_criteria=("AC-1",),
+        timeout_s=30,
+    ).run(
+        changed_paths=("tests/test_exceptions.py",),
+        new_tests=("tests/test_exceptions.py",),
+        preexisting_tests_passed=True,
+        criterion_tests={"AC-1": ("tests/test_exceptions.py",)},
+        junit_xml=tmp_path / "red.xml",
+    )
+    assert result.passed is True
+    assert result.failure_types == {"tests/test_exceptions.py": "assertion"}

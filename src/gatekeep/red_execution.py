@@ -124,7 +124,18 @@ class RedExecutor:
                 worktree=self.worktree,
             )
         except VerificationError as error:
-            raise RedExecutionError(f"invalid RED result: {error}") from error
+            combined = "\n".join(
+                part.strip()
+                for part in (completed.stdout, completed.stderr)
+                if part and part.strip()
+            )
+            snippet = combined[-2000:] if combined else ""
+            detail = (
+                f"invalid RED result: {error}\n{snippet}"
+                if snippet
+                else f"invalid RED result: {error}"
+            )
+            raise RedExecutionError(detail) from error
 
         return RedExecutionResult(
             passed=True,
@@ -219,9 +230,13 @@ def _parse_junit(
 
 def _case_id(case: ElementTree.Element) -> str:
     """Return pytest-style testcase identity from JUnit attributes."""
+    file_attr = case.get("file", "")
     classname = case.get("classname", "")
     name = case.get("name", "")
-    path = classname.replace(".", "/") + ".py" if classname else ""
+    if file_attr:
+        path = file_attr.replace("\\", "/")
+    else:
+        path = classname.replace(".", "/") + ".py" if classname else ""
     return f"{path}::{name}" if path else name
 
 
@@ -245,12 +260,28 @@ def _test_case_matches(case_id: str, test: str) -> bool:
         return True
     case_file, _, case_node = case_id.partition("::")
     test_file, separator, test_node = test.partition("::")
+    test_stem = test_file[:-3] if test_file.endswith(".py") else test_file
     if "/" in test_file:
         file_matches = (
-            case_file == test_file or case_file.endswith(f"/{test_file}")
+            case_file == test_file
+            or case_file.endswith(f"/{test_file}")
+            or case_file.startswith(f"{test_stem}/")
+            or f"/{test_stem}/" in case_file
+            or (
+                "/" not in case_file
+                and test_file.endswith(f"/{case_file}")
+            )
+            or (
+                case_file.count("/") == 1
+                and test_file.endswith(f"/{case_file.split('/', 1)[0]}.py")
+            )
         )
     else:
-        file_matches = Path(case_file).name == Path(test_file).name
+        file_matches = (
+            Path(case_file).name == Path(test_file).name
+            or case_file.startswith(f"{test_stem}/")
+            or f"/{test_stem}/" in case_file
+        )
     if not file_matches:
         return False
     return not separator or case_node == test_node
