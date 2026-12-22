@@ -691,3 +691,47 @@ def test_red_executor_collects_class_based_tests_without_tests_init(
     )
     assert result.passed is True
     assert result.failure_types == {"tests/test_exceptions.py": "assertion"}
+
+
+def test_tool_executor_preflights_red_collection_and_adds_run_tests_hint(
+    tmp_path: Path,
+) -> None:
+    import sys
+    from gatekeep.tool_executor import ToolExecutionError, ToolExecutor
+
+    (tmp_path / "tests").mkdir(parents=True)
+    (tmp_path / "tests" / "test_missing.py").write_text(
+        "from nonexistent_pkg import MissingError\n"
+        "def test_it():\n"
+        "    assert MissingError is not None\n",
+        encoding="utf-8",
+    )
+    executor = ToolExecutor(
+        tmp_path,
+        role="Implementer",
+        state="RED",
+        write_paths=("tests/**",),
+        test_paths=("tests/**",),
+        test_command=(sys.executable, "-m", "pytest"),
+    )
+
+    run_result = executor.execute("run_tests", {})
+    assert isinstance(run_result.result, dict)
+    assert "RED CHECK FAILED" in str(run_result.result.get("hint", ""))
+    assert "try: ... except ImportError" in str(run_result.result.get("hint", ""))
+
+    with pytest.raises(ToolExecutionError, match="Cannot submit_done"):
+        executor.execute("submit_done", {"stage": "RED"})
+
+    # Once fixed with try/except ImportError, submit_done(stage='RED') succeeds
+    (tmp_path / "tests" / "test_missing.py").write_text(
+        "try:\n"
+        "    from nonexistent_pkg import MissingError\n"
+        "except ImportError:\n"
+        "    MissingError = None\n"
+        "def test_it():\n"
+        "    assert MissingError is not None\n",
+        encoding="utf-8",
+    )
+    done = executor.execute("submit_done", {"stage": "RED"})
+    assert done.terminal is True

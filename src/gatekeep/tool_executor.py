@@ -90,6 +90,13 @@ class ToolExecutor:
         if tool_name == "read_evidence":
             return ToolExecutionResult(ok=True, result=dict(self.evidence))
         if tool_name in ToolRegistry.TERMINAL_TOOLS:
+            if (
+                tool_name == "submit_done"
+                and self.state == "RED"
+                and self.test_command
+                and "pytest" in " ".join(self.test_command)
+            ):
+                self._preflight_red_collection()
             return ToolExecutionResult(
                 ok=True,
                 result=dict(arguments),
@@ -269,20 +276,77 @@ class ToolExecutor:
             raise ToolExecutionError(
                 f"cannot run test command: {error}"
             ) from error
+        result_data: dict[str, object] = {
+            "returncode": completed.returncode,
+            "stdout": _truncate_text(
+                completed.stdout,
+                self.max_test_output_bytes,
+            ),
+            "stderr": _truncate_text(
+                completed.stderr,
+                self.max_test_output_bytes,
+            ),
+        }
+        if self.state == "RED":
+            combined = f"{completed.stdout}\n{completed.stderr}"
+            if completed.returncode == 2 or "ERROR collecting" in combined:
+                result_data["hint"] = (
+                    "RED CHECK FAILED: pytest hit a collection/ImportError "
+                    "(exit code 2). Gatekeep RED requires tests to be "
+                    "collected and fail with AssertionError or "
+                    "NotImplementedError (exit code 1). Wrap missing imports "
+                    "in `try: ... except ImportError: Symbol = None` and "
+                    "assert `Symbol is not None`, then re-run `run_tests`."
+                )
+            elif completed.returncode == 0:
+                result_data["hint"] = (
+                    "RED CHECK FAILED: tests passed (exit code 0), but RED "
+                    "tests must fail with AssertionError or "
+                    "NotImplementedError."
+                )
+            elif completed.returncode == 1:
+                result_data["hint"] = (
+                    "Tests collected and failed as expected for RED. "
+                    "Call submit_done(stage='RED') now."
+                )
         return ToolExecutionResult(
             ok=completed.returncode == 0,
-            result={
-                "returncode": completed.returncode,
-                "stdout": _truncate_text(
-                    completed.stdout,
-                    self.max_test_output_bytes,
-                ),
-                "stderr": _truncate_text(
-                    completed.stderr,
-                    self.max_test_output_bytes,
-                ),
-            },
+            result=result_data,
             informational=True,
+        )
+
+    def _preflight_red_collection(self) -> None:
+        """Reject submit_done(RED) immediately if pytest hits a collection error."""
+        try:
+            completed = subprocess.run(
+                [*self.test_command, "--collect-only", "-q"],
+                cwd=self.repo_root,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=min(30, max(1, self.test_timeout_s)),
+                shell=False,
+                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return
+        if completed.returncode != 2:
+            return
+        combined = "\n".join(
+            part.strip()
+            for part in (completed.stdout, completed.stderr)
+            if part and part.strip()
+        )
+        snippet = combined[-1500:] if combined else ""
+        raise ToolExecutionError(
+            "Cannot submit_done(stage='RED'): pytest failed to collect your "
+            "tests (ImportError/SyntaxError). Gatekeep RED requires pytest to "
+            "collect every test and fail with AssertionError or "
+            "NotImplementedError. Wrap any not-yet-implemented import in "
+            "`try: ... except ImportError: Symbol = None` and assert "
+            "`Symbol is not None` inside the test function, update the test "
+            "file with write_file, then call submit_done(stage='RED')."
+            + (f"\n{snippet}" if snippet else "")
         )
 
 
