@@ -4,7 +4,7 @@
 
 Gatekeep is a per-user Python CLI for enforcing a spec-driven RED → GREEN → review workflow across target repositories. Its intended production architecture uses three local-model roles—a Coordinator, Implementer, and Reviewer—while deterministic Gatekeep code owns verification, permissions, state, evidence, git policy, and the human gate.
 
-> **Status: v1.0 release candidate (ship-ready).** All 75 contract tasks (`T001`–`T075`) and 112 acceptance criteria (`AC-1`–`AC-112`) are implemented and verified across 475 tests: three-role Coordinator → Implementer → Reviewer orchestration, optional per-role loopback endpoints (up to 3 endpoints for multi-GPU / multi-server model combinations), authoritative Gatekeep-owned RED/GREEN verification, model-agnostic multi-model harness hardening, review validation and retry routing, human gate `accept`/`reject`, full recovery and proposal CLI commands (`resume`, `rewind`, `restart`, `abandon`, `proposal`), interruption recovery, and runtime/performance safeguards.
+> **Status: v1.0 release candidate (ship-ready).** All 75 contract tasks (`T001`–`T075`) and 112 acceptance criteria (`AC-1`–`AC-112`) are implemented and verified across 479 tests: three-role Coordinator → Implementer → Reviewer orchestration, optional per-role loopback endpoints (up to 3 endpoints for multi-GPU / multi-server model combinations), authoritative Gatekeep-owned RED/GREEN verification, model-agnostic multi-model harness hardening, review validation and retry routing, human gate `accept`/`reject`, full recovery and proposal CLI commands (`resume`, `rewind`, `restart`, `abandon`, `proposal`), interruption recovery, and runtime/performance safeguards.
 
 ## Source of truth
 
@@ -62,16 +62,16 @@ These rules come from the PRD/SPEC and cannot be disabled by configuration:
 
 ## Current implementation
 
-Implemented and verified across 475 tests (`AC-1`–`AC-112`, `T001`–`T075`):
+Implemented and verified across 479 tests (`AC-1`–`AC-112`, `T001`–`T075`):
 
 - Layered, Pydantic-validated configuration with invariant checks (`request_timeout_s`, per-role `num_ctx`, `timeout_s`, `max_turns`, and optional per-role loopback `endpoint` overrides supporting up to 3 local endpoints for multi-GPU / multi-server model combinations).
-- SPEC criterion and TODO task parsing, dependency-aware task selection, instruction-packet validation, and automatic sibling package `__init__.py` expansion in `write_paths`.
+- SPEC criterion and TODO task parsing, dependency-aware task selection, instruction-packet validation, and package-scoped expansion of referenced production modules and sibling `__init__.py` files in `write_paths`.
 - Deterministic state transitions, bounded loops, no-progress detection, graceful `MAX_TURNS` retry/`BLOCKED` routing, single-atomic `os.fsync` state persistence, and $O(1)$ append-only `events.jsonl` journaling.
 - Role/state tool permissions, stage-aware write-path error guidance, protected path checks, RED/GREEN verification, immutable frozen-test hashes, and active-Python fallback resolution for bare `test_command` executables.
-- Authoritative RED/GREEN diagnostics: in-turn `pytest --collect-only` preflight on `submit_done(stage="RED")` with stage-aware `run_tests` hints, JUnit XML matching with or without `tests/__init__.py` and for class-based tests, and bounded pytest failure output + failing test IDs surfaced in `last_failure` (`show --full`).
+- Authoritative RED/GREEN diagnostics: in-turn `pytest --collect-only` preflight on `submit_done(stage="RED")` with stage-aware `run_tests` hints, actionable skipped-test rejection in RED (`<skipped>` JUnit detection), JUnit XML matching with or without `tests/__init__.py` and for class-based tests, and bounded pytest failure output + failing test IDs surfaced in `last_failure` (`show --full`).
 - Bounded `ToolExecutor` outputs (`64 KiB` cap for `read_file`, `32 KiB` cap each for `run_tests` `stdout`/`stderr` with UTF-8 boundary-safe truncation notices).
-- Review schema/verdict validation, independent reference checks, trusted configured `min_score`, `review_to_red` worktree non-test reset with blocking Reviewer finding forwarding, and persisted retry context (`review_attempt`, `previous_failure`, real `loop_counts`, and `prompt_hashes` in `evidence.json`).
-- OpenAI-compatible local loopback model sessions with pooled `httpx.Client` transport, configured timeouts and `httpx` retries, repeated-error and low-turn-budget steering hints, pre-flight `CONTEXT_OVERFLOW` prompt-size guard (linear-memory UTF-8 byte counting), and incremental $O(T)$ JSONL traces with normalized token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`, `duration_ms`).
+- Review schema/verdict validation, independent reference checks (including `start-end` line ranges and comma-separated file locations), trusted configured `min_score`, `review_to_red` worktree non-test reset with blocking Reviewer finding forwarding, and persisted retry context (`review_attempt`, `previous_failure`, real `loop_counts`, and `prompt_hashes` in `evidence.json`).
+- OpenAI-compatible local loopback model sessions with single-`system`/single-`user` message assembly (preventing Ollama/OpenAI chat templates such as Qwen3-Coder, Llama 3, and Gemma from dropping mode prompts or retry context), pooled `httpx.Client` transport, configured timeouts and `httpx` retries, repeated-error and low-turn-budget steering hints, pre-flight `CONTEXT_OVERFLOW` prompt-size guard (linear-memory UTF-8 byte counting), and incremental $O(T)$ JSONL traces with normalized token counts (`prompt_tokens`, `completion_tokens`, `total_tokens`, `duration_ms`).
 - Project registration, unique aliases, fingerprint-based relinking, per-project state, cross-process atomic locks, and active-run limits.
 - Full production CLI including `run`, `accept`, `reject`, `proposal apply|reject|defer`, `resume`, `rewind`, `restart`, `abandon`, `status`, `show [--full]`, and `trace`, with interruption and side-effect recovery parity.
 
@@ -154,6 +154,16 @@ review:
 ```
 
 See [`config.example.yaml`](config.example.yaml) for the complete schema. User defaults are read from the install directory's `config.yaml`; a registered target may provide `.gatekeep/config.yaml` overrides.
+
+### Model–GPU combinations (up to 3 local endpoints)
+
+Each role inherits the top-level `endpoint` unless `roles.<role>.endpoint` is set to another local loopback URL (`127.0.0.1`, `localhost`, or `[::1]`):
+
+- **1-endpoint (single GPU or single large-VRAM GPU with resident models):** omit per-role `endpoint`; all roles share `http://127.0.0.1:11434/v1`.
+- **2-endpoint (e.g. 2 GPUs):** keep two roles on the default `:11434` and point the third role (e.g. `implementer`) to `endpoint: http://127.0.0.1:11435/v1`.
+- **3-endpoint (1 dedicated GPU/server per role):** point `coordinator`, `implementer`, and `reviewer` to `:11434`, `:11435`, and `:11436` respectively.
+
+Because Gatekeep executes roles sequentially (`Coordinator → Implementer → Reviewer`), separate endpoints do not parallelize role inference; they eliminate model-eviction/reload overhead between roles when models do not fit simultaneously in one GPU's VRAM. See [MANUAL.md §12.6](MANUAL.md#126-multi-gpu-and-multi-endpoint-topologies-up-to-3-endpoints) for server launch, teardown, and benchmarking commands.
 
 ## Non-goals
 

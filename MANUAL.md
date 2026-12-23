@@ -1109,6 +1109,43 @@ instances):
     reviewer:    { model: "model-c", endpoint: "http://127.0.0.1:11436/v1" }
   ```
 
+#### Starting and stopping additional GPU-pinned Ollama servers
+
+To run extra loopback endpoints on separate GPUs without modifying the system
+Ollama service on `:11434`:
+
+```bash
+# Start a second server pinned to GPU 1 on :11435
+CUDA_VISIBLE_DEVICES=1 OLLAMA_HOST=127.0.0.1:11435 ollama serve > /tmp/ollama-11435.log 2>&1 &
+
+# Start a third server pinned to GPU 2 on :11436
+CUDA_VISIBLE_DEVICES=2 OLLAMA_HOST=127.0.0.1:11436 ollama serve > /tmp/ollama-11436.log 2>&1 &
+
+# Verify all listeners
+ss -tlnp | grep -E '1143[456]'
+```
+
+To deactivate the extra endpoints cleanly while leaving `:11434` intact:
+
+```bash
+ss -tlnp | grep -E '1143[456]'      # note the PIDs for 11435 and 11436
+kill <PID_11435> <PID_11436>
+ss -tlnp | grep -E '1143[456]'      # confirm only 11434 remains
+nvidia-smi                          # confirm GPU VRAM is freed
+```
+
+#### Performance and benchmarking notes
+
+- **Sequential pipeline:** Gatekeep runs roles strictly sequentially
+  (`Coordinator → Implementer RED → Implementer GREEN → Reviewer → Coordinator validate`).
+  Adding endpoints does **not** parallelize role execution; it only eliminates
+  model-eviction and reload latency between roles when multiple models cannot
+  stay resident on one GPU.
+- **Warmup before timing:** The first run after starting a new endpoint includes
+  one-time VRAM load latency. Warm up each endpoint first and compare steady-state
+  runs across multiple tasks (`T001`, `T002`, …), verifying residency with
+  `OLLAMA_HOST=127.0.0.1:<port> ollama ps`.
+
 Measure wall-clock execution time for any topology with `/usr/bin/time -p` (or
 shell `time`) alongside per-turn `duration_ms` recorded in `trace.jsonl`:
 
