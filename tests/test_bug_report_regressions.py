@@ -872,3 +872,42 @@ def test_review_routing_accepts_valid_line_range_and_rejects_invalid_range() -> 
                 min_score=80,
                 spec_requirement_ids=("AC-1",),
             )
+
+
+@pytest.mark.criterion("AC-29")
+def test_expand_referenced_module_paths_adds_missing_module_without_spurious_pkg_file() -> None:
+    from gatekeep.runtime import _expand_referenced_module_paths
+
+    packet = {
+        "tests_required": [
+            {
+                "criterion": "AC-1",
+                "behaviour": (
+                    "Verify VectorDriftError can be imported from "
+                    "src.signalforge.exceptions and signalforge.validators"
+                ),
+            }
+        ],
+        "done_conditions": [
+            "VectorDriftError is importable from src.signalforge",
+            "All tests in tests/test_exceptions.py pass",
+            "External module outside.scope is never added",
+        ],
+        "write_paths": [
+            "src/signalforge/__init__.py",
+            "tests/test_exceptions.py",
+        ],
+    }
+
+    expanded = _expand_referenced_module_paths(
+        packet=packet,
+        packet_paths=packet["write_paths"],
+        allowed_implementer_paths=("src/**", "tests/**"),
+        test_paths=("tests/**",),
+    )
+
+    assert "src/signalforge/exceptions.py" in expanded
+    assert "src/signalforge/validators.py" in expanded
+    assert "src/signalforge/__init__.py" in expanded
+    assert "src/signalforge.py" not in expanded
+    assert "outside/scope.py" not in expanded

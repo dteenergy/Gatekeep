@@ -10,6 +10,7 @@ import posixpath
 import shlex
 import shutil
 import socket
+import re
 import signal
 import subprocess
 import sys
@@ -262,7 +263,8 @@ class ProductionRuntime:
             "write_paths",
             self.config.target.write_paths.implementer,
         )
-        effective_write_paths = _expand_package_init_paths(
+        effective_write_paths = _expand_referenced_module_paths(
+            self.packet,
             raw_write_paths,
             self.config.target.write_paths.implementer,
             self.config.target.test_paths,
@@ -1420,6 +1422,80 @@ def _http_post(
 
     with HttpModelTransport(timeout_s=timeout_s) as transport:
         return transport(url, payload)
+
+
+_DOTTED_MODULE_RE = re.compile(
+    r"\b([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+)\b"
+)
+_EXPLICIT_PY_PATH_RE = re.compile(r"\b([A-Za-z0-9_./-]+\.py)\b")
+
+
+def _expand_referenced_module_paths(
+    packet: Mapping[str, object],
+    packet_paths: Iterable[object],
+    allowed_implementer_paths: Iterable[str],
+    test_paths: Iterable[str],
+) -> tuple[str, ...]:
+    """Include production .py paths referenced in packet requirements within allowed scope."""
+    allowed = tuple(str(item) for item in allowed_implementer_paths)
+    tests = tuple(str(item) for item in test_paths)
+    expanded: list[str] = []
+    seen: set[str] = set()
+    package_dirs: set[str] = set()
+    src_roots: set[str] = set()
+
+    for raw in packet_paths:
+        path = str(raw).replace("\\", "/")
+        if path not in seen:
+            expanded.append(path)
+            seen.add(path)
+        parent = posixpath.dirname(path)
+        if parent and parent != ".":
+            package_dirs.add(parent)
+            if "/" in parent:
+                src_roots.add(parent.split("/", 1)[0])
+
+    texts: list[str] = []
+    raw_tests = packet.get("tests_required", ())
+    if isinstance(raw_tests, Iterable) and not isinstance(raw_tests, (str, bytes)):
+        for item in raw_tests:
+            if isinstance(item, Mapping):
+                behaviour = item.get("behaviour")
+                if isinstance(behaviour, str):
+                    texts.append(behaviour)
+    raw_done = packet.get("done_conditions", ())
+    if isinstance(raw_done, Iterable) and not isinstance(raw_done, (str, bytes)):
+        for item in raw_done:
+            if isinstance(item, str):
+                texts.append(item)
+
+    candidates: list[str] = []
+    for text in texts:
+        for match in _EXPLICIT_PY_PATH_RE.findall(text):
+            candidates.append(match.lstrip("./"))
+        for match in _DOTTED_MODULE_RE.findall(text):
+            if match.endswith(".py"):
+                continue
+            rel = match.replace(".", "/")
+            candidates.append(f"{rel}.py")
+            for root in sorted(src_roots):
+                if not rel.startswith(f"{root}/"):
+                    candidates.append(f"{root}/{rel}.py")
+
+    for candidate in candidates:
+        stem = candidate[:-3] if candidate.endswith(".py") else candidate
+        if (
+            candidate in seen
+            or stem in package_dirs
+            or f"{stem}/__init__.py" in seen
+            or _path_matches(candidate, tests)
+            or not _path_matches(candidate, allowed)
+        ):
+            continue
+        expanded.append(candidate)
+        seen.add(candidate)
+
+    return _expand_package_init_paths(expanded, allowed, tests)
 
 
 def _expand_package_init_paths(
