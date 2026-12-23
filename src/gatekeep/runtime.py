@@ -791,14 +791,18 @@ class ProductionRuntime:
                 / "events.jsonl"
             ),
         )
+        system_content = (
+            prompt.parts[0]
+            if prompt.parts[1] == prompt.parts[0]
+            else f"{prompt.parts[0]}\n\n{prompt.parts[1]}"
+        )
+        user_content = f"{prompt.parts[2]}\n\n{prompt.parts[3]}"
         return ModelSession(
             endpoint=self.config.role_endpoint(role_name),
             model=role_config.model,
             messages=(
-                {"role": "system", "content": prompt.parts[0]},
-                {"role": "system", "content": prompt.parts[1]},
-                {"role": "user", "content": prompt.parts[2]},
-                {"role": "user", "content": prompt.parts[3]},
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": user_content},
             ),
             tools=_tool_definitions(role),
             executor=ToolExecutor(

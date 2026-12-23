@@ -952,3 +952,90 @@ def test_red_executor_reports_actionable_error_for_skipped_tests(
             criterion_tests={"AC-1": ("tests/test_skipped.py",)},
             junit_xml=tmp_path / "red.xml",
         )
+
+
+@pytest.mark.criterion("AC-25")
+def test_model_session_merges_role_and_mode_into_single_system_message(
+    tmp_path: Path,
+) -> None:
+    from gatekeep.config import load_config
+    from gatekeep.engine import TaskState
+    from gatekeep.paths import resolve_gatekeep_paths
+    from gatekeep.projects import RegisteredProject
+    from gatekeep.runtime import ProductionRuntime
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for name in ("PRD.md", "SPEC.md", "TODO.md", "MEMORY.md"):
+        (repo / name).write_text(f"# {name}\n", encoding="utf-8")
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    config_path = repo / ".gatekeep" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n"
+        "roles:\n"
+        "  coordinator:\n"
+        "    model: coord-m\n"
+        "  implementer:\n"
+        "    model: impl-m\n"
+        "  reviewer:\n"
+        "    model: rev-m\n",
+        encoding="utf-8",
+    )
+    paths = resolve_gatekeep_paths(tmp_path, tmp_path / "state")
+    project = RegisteredProject(
+        project_id="gk-testmsg",
+        alias="testmsg",
+        path=str(repo),
+        fingerprint="fp",
+    )
+    state_file = paths.projects_dir / project.project_id / "state.json"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "state": "RED",
+                "task_id": "T001",
+                "phase": "Phase1",
+                "round": 1,
+                "criteria": ["AC-1"],
+                "worktree": str(repo),
+                "last_failure": {
+                    "stage": "RED",
+                    "error": "skipped test failure marker",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    runtime = ProductionRuntime(
+        project=project,
+        paths=paths,
+        config=load_config(config_path),
+    )
+
+    session = runtime._model_session(
+        role="Implementer",
+        state=TaskState.RED,
+        mode="red",
+    )
+
+    assert [m["role"] for m in session.messages] == ["system", "user"]
+    system_text = str(session.messages[0]["content"])
+    assert "You are the Implementer in Gatekeep" in system_text
+    assert "Stage: RED." in system_text
+    assert "skipped test failure marker" in system_text
+
+    reviewer_session = runtime._model_session(
+        role="Reviewer",
+        state=TaskState.REVIEW,
+        mode="review",
+    )
+    assert [m["role"] for m in reviewer_session.messages] == ["system", "user"]
+    reviewer_system = str(reviewer_session.messages[0]["content"])
+    assert reviewer_system.count("You are the Reviewer in Gatekeep") == 1
