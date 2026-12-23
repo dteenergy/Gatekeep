@@ -1442,7 +1442,7 @@ def _expand_referenced_module_paths(
     expanded: list[str] = []
     seen: set[str] = set()
     package_dirs: set[str] = set()
-    src_roots: set[str] = set()
+    package_roots: dict[str, str] = {}
 
     for raw in packet_paths:
         path = str(raw).replace("\\", "/")
@@ -1450,10 +1450,11 @@ def _expand_referenced_module_paths(
             expanded.append(path)
             seen.add(path)
         parent = posixpath.dirname(path)
-        if parent and parent != ".":
+        if parent and parent != "." and not _path_matches(path, tests):
             package_dirs.add(parent)
-            if "/" in parent:
-                src_roots.add(parent.split("/", 1)[0])
+            pkg_name = posixpath.basename(parent)
+            if pkg_name and pkg_name not in package_roots:
+                package_roots[pkg_name] = parent
 
     texts: list[str] = []
     raw_tests = packet.get("tests_required", ())
@@ -1477,10 +1478,12 @@ def _expand_referenced_module_paths(
             if match.endswith(".py"):
                 continue
             rel = match.replace(".", "/")
-            candidates.append(f"{rel}.py")
-            for root in sorted(src_roots):
-                if not rel.startswith(f"{root}/"):
-                    candidates.append(f"{root}/{rel}.py")
+            if any(rel.startswith(f"{pkg_dir}/") for pkg_dir in package_dirs):
+                candidates.append(f"{rel}.py")
+            else:
+                head, _, tail = rel.partition("/")
+                if head in package_roots and tail:
+                    candidates.append(f"{package_roots[head]}/{tail}.py")
 
     for candidate in candidates:
         stem = candidate[:-3] if candidate.endswith(".py") else candidate

@@ -130,18 +130,19 @@ def validate_and_route_review(
             )
 
         location = str(finding.get("location", ""))
-        file_part = location.split(":", 1)[0]
-        cited_files.add(file_part)
-        if file_part and file_part not in known_file_set:
-            raise ReviewRoutingError(
-                f"review cites nonexistent file or line {location}"
-            )
-        if ":" in location:
-            line_text = location.split(":", 1)[1]
-            if not _is_valid_line_spec(line_text):
+        for entry in (part.strip() for part in location.split(",") if part.strip()):
+            file_part = entry.split(":", 1)[0]
+            cited_files.add(file_part)
+            if file_part and file_part not in known_file_set:
                 raise ReviewRoutingError(
                     f"review cites nonexistent file or line {location}"
                 )
+            if ":" in entry:
+                line_text = entry.split(":", 1)[1]
+                if not _is_valid_line_spec(line_text):
+                    raise ReviewRoutingError(
+                        f"review cites nonexistent file or line {location}"
+                    )
 
     for ref in overall_refs:
         validate_reference(str(ref))

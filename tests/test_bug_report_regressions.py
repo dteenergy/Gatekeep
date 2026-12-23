@@ -884,7 +884,8 @@ def test_expand_referenced_module_paths_adds_missing_module_without_spurious_pkg
                 "criterion": "AC-1",
                 "behaviour": (
                     "Verify VectorDriftError can be imported from "
-                    "src.signalforge.exceptions and signalforge.validators"
+                    "src.signalforge.exceptions and signalforge.validators "
+                    "(i.e., e.g., not os.path)"
                 ),
             }
         ],
@@ -911,3 +912,7 @@ def test_expand_referenced_module_paths_adds_missing_module_without_spurious_pkg
     assert "src/signalforge/__init__.py" in expanded
     assert "src/signalforge.py" not in expanded
     assert "outside/scope.py" not in expanded
+    assert "src/i/e.py" not in expanded
+    assert "src/i/__init__.py" not in expanded
+    assert "src/e/g.py" not in expanded
+    assert "src/os/path.py" not in expanded
