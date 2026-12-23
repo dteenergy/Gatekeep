@@ -4,7 +4,7 @@
 
 Gatekeep is a per-user Python CLI for enforcing a spec-driven RED → GREEN → review workflow across target repositories. Its intended production architecture uses three local-model roles—a Coordinator, Implementer, and Reviewer—while deterministic Gatekeep code owns verification, permissions, state, evidence, git policy, and the human gate.
 
-> **Status: v1.0 release candidate (ship-ready).** All 72 contract tasks (`T001`–`T072`) and 110 acceptance criteria (`AC-1`–`AC-110`) are implemented and verified across 466 tests: three-role Coordinator → Implementer → Reviewer orchestration, authoritative Gatekeep-owned RED/GREEN verification, model-agnostic multi-model harness hardening, review validation and retry routing, human gate `accept`/`reject`, full recovery and proposal CLI commands (`resume`, `rewind`, `restart`, `abandon`, `proposal`), interruption recovery, and runtime/performance safeguards.
+> **Status: v1.0 release candidate (ship-ready).** All 75 contract tasks (`T001`–`T075`) and 112 acceptance criteria (`AC-1`–`AC-112`) are implemented and verified across 475 tests: three-role Coordinator → Implementer → Reviewer orchestration, optional per-role loopback endpoints (up to 3 endpoints for multi-GPU / multi-server model combinations), authoritative Gatekeep-owned RED/GREEN verification, model-agnostic multi-model harness hardening, review validation and retry routing, human gate `accept`/`reject`, full recovery and proposal CLI commands (`resume`, `rewind`, `restart`, `abandon`, `proposal`), interruption recovery, and runtime/performance safeguards.
 
 ## Source of truth
 
@@ -62,9 +62,9 @@ These rules come from the PRD/SPEC and cannot be disabled by configuration:
 
 ## Current implementation
 
-Implemented and verified across 466 tests (`AC-1`–`AC-110`, `T001`–`T072`):
+Implemented and verified across 475 tests (`AC-1`–`AC-112`, `T001`–`T075`):
 
-- Layered, Pydantic-validated configuration with invariant checks (`request_timeout_s`, per-role `num_ctx`, `timeout_s`, `max_turns`).
+- Layered, Pydantic-validated configuration with invariant checks (`request_timeout_s`, per-role `num_ctx`, `timeout_s`, `max_turns`, and optional per-role loopback `endpoint` overrides supporting up to 3 local endpoints for multi-GPU / multi-server model combinations).
 - SPEC criterion and TODO task parsing, dependency-aware task selection, instruction-packet validation, and automatic sibling package `__init__.py` expansion in `write_paths`.
 - Deterministic state transitions, bounded loops, no-progress detection, graceful `MAX_TURNS` retry/`BLOCKED` routing, single-atomic `os.fsync` state persistence, and $O(1)$ append-only `events.jsonl` journaling.
 - Role/state tool permissions, stage-aware write-path error guidance, protected path checks, RED/GREEN verification, immutable frozen-test hashes, and active-Python fallback resolution for bare `test_command` executables.

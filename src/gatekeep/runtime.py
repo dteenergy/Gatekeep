@@ -790,7 +790,7 @@ class ProductionRuntime:
             ),
         )
         return ModelSession(
-            endpoint=self.config.endpoint,
+            endpoint=self.config.role_endpoint(role_name),
             model=role_config.model,
             messages=(
                 {"role": "system", "content": prompt.parts[0]},

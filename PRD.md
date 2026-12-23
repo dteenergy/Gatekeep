@@ -160,7 +160,7 @@ Authors PRD, SPEC and TODO. Chooses models and settings. Accepts or rejects ever
 |---|---|
 | FR-40 | Gatekeep shall run from any directory it is downloaded to, under the user's account, with no root access or system services. |
 | FR-41 | State shall be kept inside the install directory by default, relocatable by an environment variable. |
-| FR-42 | Configuration shall have two levels: user defaults and per-project overrides (models per role, context sizes, endpoint, test command, write paths, contract paths, ID and branch patterns, loop limits, rubric, minimum score). |
+| FR-42 | Configuration shall have two levels: user defaults and per-project overrides (models per role, optional per-role local endpoints for multi-GPU / multi-server setups up to 3 endpoints, context sizes, default endpoint, test command, write paths, contract paths, ID and branch patterns, loop limits, rubric, minimum score). |
 | FR-43 | Gatekeep shall refuse to send a prompt larger than the role's configured context size. |
 
 ### 7.9 Inspectability
@@ -194,7 +194,7 @@ Authors PRD, SPEC and TODO. Chooses models and settings. Accepts or rejects ever
 ## 10. Assumptions and constraints
 
 - Target projects are Python with a pytest test suite.
-- The user has access to a local OpenAI-compatible endpoint serving the chosen models with tool-calling support.
+- The user has access to one or more local OpenAI-compatible loopback endpoints (up to one per role) serving the chosen models with tool-calling support.
 - Users on shared hardware coordinate inference capacity among themselves.
 - Gatekeep itself is developed with SDD/TDD: its own PRD, SPEC and TODO, with the engine tested against scripted fake models before real models are used.
 

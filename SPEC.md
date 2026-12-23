@@ -78,9 +78,9 @@ request_timeout_s: 600
 max_active_runs: 1
 
 roles:
-  coordinator: { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
-  implementer: { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
-  reviewer:    { model: str, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+  coordinator: { model: str, endpoint: str | null, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+  implementer: { model: str, endpoint: str | null, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
+  reviewer:    { model: str, endpoint: str | null, num_ctx: int, temperature: float, max_turns: int, timeout_s: int }
 
 target:
   contracts: { prd: docs/PRD.md, spec: docs/SPEC.md, todo: docs/TODO.md, memory: docs/MEMORY.md }
@@ -113,6 +113,8 @@ memory_context: { last_n: 10, include_dependencies: true }
 - **AC-4** A config key that attempts to disable or weaken an invariant (§14) shall be rejected as invalid.
 - **AC-5** The resolved config used by a run shall be stored in that task's `state.json` and shall not change for the remainder of the round, even if config files are edited.
 - **AC-6** `conventions` patterns shall be configurable per project so that the target project's existing ID and branch conventions apply (FR-2).
+- **AC-111** Each role (`coordinator`, `implementer`, `reviewer`) may optionally declare its own `endpoint` (supporting up to 3 distinct local loopback endpoints for multi-GPU or multi-server model combinations). When `roles.<role>.endpoint` is omitted or `null`, the role inherits the top-level `endpoint`. Every configured per-role `endpoint` shall satisfy the same local loopback invariant as the top-level `endpoint` (rejecting non-loopback hosts and credentials), and project-level overrides shall merge per role without erasing sibling role settings. **[SPEC-PROPOSED]**
+- **AC-112** `ProductionRuntime` shall dispatch each role's `ModelSession` to `roles.<role>.endpoint` when configured (falling back to the top-level `endpoint` otherwise), supporting 1-, 2-, and 3-endpoint topologies across Coordinator, Implementer, and Reviewer without changing transport pooling, retry, timeout, or trace-timing (`duration_ms`) semantics. **[SPEC-PROPOSED]**
 
 ## 5. Contracts (FR-1 to FR-5)
 
@@ -785,6 +787,8 @@ These were not decided during discovery. Confirm, change or reject each.
 | S-25 | $O(1)$ journal appends and single-atomic fsynced state transitions | AC-108 |
 | S-26 | End-to-end three-role regression fix and performance conformance suite | AC-109 |
 | S-27 | Bounded ToolExecutor output caps for read_file and run_tests | AC-110 |
+| S-28 | Optional per-role loopback endpoint configuration (up to 3 endpoints) | AC-111 |
+| S-29 | ProductionRuntime per-role endpoint routing across multi-endpoint topologies | AC-112 |
 
 ## 18. Traceability (PRD → SPEC)
 
@@ -813,7 +817,7 @@ These were not decided during discovery. Confirm, change or reject each.
 | FR-31 to FR-35 | AC-66 to AC-74, AC-90, AC-91, AC-108 |
 | FR-36 to FR-39 | AC-76 to AC-80 |
 | FR-40, FR-41 | AC-1, AC-2, AC-89 |
-| FR-42, FR-43 | AC-3 to AC-5, AC-17, AC-105, AC-106, AC-110 |
+| FR-42, FR-43 | AC-3 to AC-5, AC-17, AC-105, AC-106, AC-110, AC-111, AC-112 |
 | FR-44, FR-45 | AC-23, AC-87, AC-107, §16 |
 | FR-6, FR-43 (prompt assembly) | AC-84 to AC-86, AC-88, AC-105 |
 | FR-6, FR-25, FR-31 to FR-35 | AC-92, AC-93, AC-94, AC-98, AC-99, AC-100, AC-101, AC-103, AC-104, AC-108, AC-109 |

@@ -37,9 +37,11 @@ A target project must:
 - provide four contract files: PRD, SPEC, TODO, and MEMORY;
 - be writable by the current user.
 
-Model-driven execution requires an OpenAI-compatible endpoint. Gatekeep
-accepts only HTTP(S) loopback endpoints such as `http://localhost:11434/v1` or
-`http://127.0.0.1:11434/v1`.
+Model-driven execution requires one or more OpenAI-compatible loopback
+endpoints (up to one per role) such as `http://localhost:11434/v1` or
+`http://127.0.0.1:11435/v1`. Each role inherits the top-level `endpoint` unless
+`roles.<role>.endpoint` is set to another local loopback URL, allowing
+multi-GPU or multi-server model combinations without an external proxy.
 
 ## 3. Installation
 
@@ -1079,6 +1081,40 @@ in mind for every project:
    Explicit `AC-n` IDs matching between `SPEC.md` and `TODO.md`, accurate
    `depends:` chains, and concrete module/class signatures in `SPEC.md` reduce
    Coordinator ambiguity and keep Implementer sessions well within `max_turns`.
+
+### 12.6 Multi-GPU and Multi-Endpoint Topologies (Up to 3 Endpoints)
+
+Each role (`coordinator`, `implementer`, `reviewer`) inherits the top-level
+`endpoint` by default, or may declare its own loopback `endpoint` to target a
+dedicated local server process (e.g. separate GPUs or separate vLLM/Ollama
+instances):
+
+- **1-GPU / 1-endpoint (e.g. H200 with 2 resident models in Ollama):** set
+  `OLLAMA_MAX_LOADED_MODELS=2` and `OLLAMA_NUM_PARALLEL=1` on one Ollama server
+  and keep a single top-level `endpoint`.
+- **2-GPU / 2-endpoint (e.g. dual L40S, Model A on GPU-0, Model B on GPU-1):**
+  ```yaml
+  endpoint: http://127.0.0.1:11434/v1   # GPU 0 (Model A)
+  roles:
+    coordinator: { model: "model-a" }
+    reviewer:    { model: "model-a" }
+    implementer: { model: "model-b", endpoint: "http://127.0.0.1:11435/v1" }  # GPU 1
+  ```
+- **3-endpoint (one dedicated server per role):**
+  ```yaml
+  endpoint: http://127.0.0.1:11434/v1
+  roles:
+    coordinator: { model: "model-a", endpoint: "http://127.0.0.1:11434/v1" }
+    implementer: { model: "model-b", endpoint: "http://127.0.0.1:11435/v1" }
+    reviewer:    { model: "model-c", endpoint: "http://127.0.0.1:11436/v1" }
+  ```
+
+Measure wall-clock execution time for any topology with `/usr/bin/time -p` (or
+shell `time`) alongside per-turn `duration_ms` recorded in `trace.jsonl`:
+
+```bash
+/usr/bin/time -p "$GATEKEEP" run demo
+```
 
 ## 13. Receiving-Computer Smoke Test
 

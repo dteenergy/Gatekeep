@@ -108,3 +108,9 @@ Line format: `- [ ] T### Title — AC list — depends: T###`. Only the checkbox
 - [x] T070 Fix end-to-end three-role orchestration regression and add performance conformance tests — AC-99, AC-105, AC-106, AC-107, AC-108, AC-109 — depends: T060, T065, T066, T067, T068, T069
 - [x] T071 Wire persisted review_attempt, previous_failure, real loop_counts, and prompt_hashes into ProductionRuntime — AC-30, AC-40, AC-44, AC-87, AC-96, AC-97, AC-100 — depends: T061, T070
 - [x] T072 Bound ToolExecutor read_file and run_tests output sizes with truncation notices — AC-94, AC-110 — depends: T053, T070
+
+## Phase11 — User-configurable model-GPU combinations (per-role endpoints)
+
+- [x] T073 Add optional per-role loopback endpoint configuration and validation (up to 3 endpoints) — AC-111 — depends: T072
+- [x] T074 Route ProductionRuntime role sessions to per-role endpoints and add multi-endpoint integration tests — AC-112 — depends: T073
+- [x] T075 Document multi-GPU and multi-endpoint configurations in config.example.yaml, MANUAL.md, and README.md — AC-111, AC-112 — depends: T074

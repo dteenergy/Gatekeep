@@ -16,16 +16,45 @@ class ConfigError(Exception):
     """Raised when Gatekeep configuration is invalid."""
 
 
+def _validate_local_endpoint(endpoint: str) -> str:
+    """Reject non-loopback or credentialed inference endpoints."""
+    parsed = urlsplit(endpoint)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("endpoint must be a local HTTP endpoint")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("endpoint must be a local endpoint without credentials")
+
+    hostname = parsed.hostname.rstrip(".").lower()
+    if hostname == "localhost":
+        return endpoint
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError as error:
+        raise ValueError("endpoint must resolve to a local loopback host") from error
+    if not address.is_loopback:
+        raise ValueError("endpoint must resolve to a local loopback host")
+    return endpoint
+
+
 class RoleConfig(BaseModel):
     """Configuration for one model role."""
 
     model_config = ConfigDict(extra="forbid")
 
     model: str = "local-model"
+    endpoint: str | None = None
     num_ctx: int = Field(default=32768, gt=0)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     max_turns: int = Field(default=20, gt=0)
     timeout_s: int = Field(default=600, gt=0)
+
+    @field_validator("endpoint")
+    @classmethod
+    def require_local_role_endpoint(cls, endpoint: str | None) -> str | None:
+        """Reject non-loopback per-role inference endpoints."""
+        if endpoint is None:
+            return None
+        return _validate_local_endpoint(endpoint)
 
 
 class RolesConfig(BaseModel):
@@ -207,22 +236,12 @@ class GatekeepConfig(BaseModel):
     @classmethod
     def require_local_endpoint(cls, endpoint: str) -> str:
         """Reject non-loopback inference endpoints."""
-        parsed = urlsplit(endpoint)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("endpoint must be a local HTTP endpoint")
-        if parsed.username is not None or parsed.password is not None:
-            raise ValueError("endpoint must be a local endpoint without credentials")
+        return _validate_local_endpoint(endpoint)
 
-        hostname = parsed.hostname.rstrip(".").lower()
-        if hostname == "localhost":
-            return endpoint
-        try:
-            address = ipaddress.ip_address(hostname)
-        except ValueError as error:
-            raise ValueError("endpoint must resolve to a local loopback host") from error
-        if not address.is_loopback:
-            raise ValueError("endpoint must resolve to a local loopback host")
-        return endpoint
+    def role_endpoint(self, role: str) -> str:
+        """Return the resolved loopback endpoint for a role."""
+        role_config = getattr(self.roles, role.lower())
+        return role_config.endpoint or self.endpoint
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

@@ -182,3 +182,107 @@ def test_loopback_model_endpoint_is_accepted(
     config_path.write_text(f"endpoint: {endpoint}\n", encoding="utf-8")
 
     assert load_config(user_config=config_path).endpoint == endpoint
+
+
+@pytest.mark.criterion("AC-111")
+def test_role_endpoint_defaults_to_top_level_endpoint(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(user_config=config_path)
+
+    assert config.roles.coordinator.endpoint is None
+    assert config.roles.implementer.endpoint is None
+    assert config.roles.reviewer.endpoint is None
+    assert config.role_endpoint("coordinator") == "http://127.0.0.1:11434/v1"
+    assert config.role_endpoint("implementer") == "http://127.0.0.1:11434/v1"
+    assert config.role_endpoint("reviewer") == "http://127.0.0.1:11434/v1"
+
+
+@pytest.mark.criterion("AC-111")
+def test_up_to_three_distinct_loopback_role_endpoints_are_accepted(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n"
+        "roles:\n"
+        "  coordinator:\n"
+        "    model: coord-model\n"
+        "    endpoint: http://127.0.0.1:11434/v1\n"
+        "  implementer:\n"
+        "    model: impl-model\n"
+        "    endpoint: http://127.0.0.1:11435/v1\n"
+        "  reviewer:\n"
+        "    model: rev-model\n"
+        "    endpoint: http://[::1]:11436/v1\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(user_config=config_path)
+
+    assert config.role_endpoint("coordinator") == "http://127.0.0.1:11434/v1"
+    assert config.role_endpoint("implementer") == "http://127.0.0.1:11435/v1"
+    assert config.role_endpoint("reviewer") == "http://[::1]:11436/v1"
+
+
+@pytest.mark.criterion("AC-111")
+def test_project_override_merges_per_role_endpoint_without_clobbering_siblings(
+    tmp_path: Path,
+) -> None:
+    user_config = tmp_path / "user.yaml"
+    user_config.write_text(
+        "endpoint: http://127.0.0.1:11434/v1\n"
+        "roles:\n"
+        "  implementer:\n"
+        "    model: qwen-coder\n"
+        "    num_ctx: 65536\n",
+        encoding="utf-8",
+    )
+    project_config = tmp_path / "project.yaml"
+    project_config.write_text(
+        "roles:\n"
+        "  implementer:\n"
+        "    endpoint: http://127.0.0.1:11435/v1\n",
+        encoding="utf-8",
+    )
+
+    config = load_config(
+        user_config=user_config,
+        project_config=project_config,
+    )
+
+    assert config.roles.implementer.model == "qwen-coder"
+    assert config.roles.implementer.num_ctx == 65536
+    assert config.role_endpoint("implementer") == "http://127.0.0.1:11435/v1"
+    assert config.role_endpoint("coordinator") == "http://127.0.0.1:11434/v1"
+    assert config.role_endpoint("reviewer") == "http://127.0.0.1:11434/v1"
+
+
+@pytest.mark.criterion("AC-111")
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://api.openai.com/v1",
+        "http://10.0.0.5:11434/v1",
+        "http://user:pass@127.0.0.1:11434/v1",
+        "file:///tmp/model",
+    ],
+)
+def test_non_loopback_or_credentialed_role_endpoint_is_rejected(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "roles:\n"
+        "  implementer:\n"
+        f"    endpoint: {endpoint}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="local"):
+        load_config(user_config=config_path)

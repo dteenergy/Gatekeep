@@ -2,6 +2,9 @@ endpoint: http://localhost:11434/v1
 request_timeout_s: 600
 max_active_runs: 1
 
+# Each role inherits the top-level `endpoint` unless an optional loopback
+# `endpoint` override is set (supporting up to 3 distinct local endpoints for
+# multi-GPU or multi-server model combinations).
 roles:
   coordinator: { model: "your-coordinator-model", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
   implementer: { model: "your-implementer-model", num_ctx: 32768, temperature: 0.0, max_turns: 20, timeout_s: 600 }
