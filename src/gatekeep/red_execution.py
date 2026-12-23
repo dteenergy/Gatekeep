@@ -201,14 +201,20 @@ def _parse_junit(
         for case in root.iter("testcase")
         for child in case
     }
-    precedence = {"assertion": 1, "notimplemented": 2, "collection": 3}
+    precedence = {
+        "skipped": 0,
+        "assertion": 1,
+        "notimplemented": 2,
+        "collection": 3,
+    }
     collected = True
     for node in root.iter():
-        if node.tag not in {"error", "failure"}:
+        if node.tag not in {"error", "failure", "skipped"}:
             continue
         parent = parent_map.get(node)
         if parent is None:
-            collected = False
+            if node.tag != "skipped":
+                collected = False
             continue
         case_id = _case_id(parent)
         matched = next(
@@ -217,7 +223,7 @@ def _parse_junit(
         )
         if matched is None:
             continue
-        candidate = _failure_type(node)
+        candidate = "skipped" if node.tag == "skipped" else _failure_type(node)
         existing = failure_types.get(matched)
         if existing is None or precedence[candidate] > precedence[existing]:
             failure_types[matched] = candidate

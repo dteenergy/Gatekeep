@@ -916,3 +916,39 @@ def test_expand_referenced_module_paths_adds_missing_module_without_spurious_pkg
     assert "src/i/__init__.py" not in expanded
     assert "src/e/g.py" not in expanded
     assert "src/os/path.py" not in expanded
+
+
+@pytest.mark.criterion("AC-35")
+def test_red_executor_reports_actionable_error_for_skipped_tests(
+    tmp_path: Path,
+) -> None:
+    import sys
+
+    from gatekeep.red_execution import RedExecutionError, RedExecutor
+
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    test_file = tests_dir / "test_skipped.py"
+    test_file.write_text(
+        "import pytest\n\n"
+        "def test_feature():\n"
+        "    pytest.skip('not implemented yet')\n",
+        encoding="utf-8",
+    )
+
+    executor = RedExecutor(
+        worktree=tmp_path,
+        test_command=(sys.executable, "-m", "pytest", "-q"),
+        test_paths=("tests/**",),
+        packet_criteria=("AC-1",),
+        timeout_s=30,
+    )
+
+    with pytest.raises(RedExecutionError, match=r"skipped \(do not use pytest\.skip/xfail in RED"):
+        executor.run(
+            changed_paths=("tests/test_skipped.py",),
+            new_tests=("tests/test_skipped.py",),
+            preexisting_tests_passed=True,
+            criterion_tests={"AC-1": ("tests/test_skipped.py",)},
+            junit_xml=tmp_path / "red.xml",
+        )

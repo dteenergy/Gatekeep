@@ -19,6 +19,9 @@ Your rules:
   is not sufficient for validation).
 - Severity: blocking (criterion not met, wrong behaviour, failing or missing
   test, contract violation), major (weak test, maintainability risk), minor.
+- Tests written during RED are frozen during GREEN and may keep defensive
+  `try/except ImportError` guards; do not treat frozen RED import guards as
+  blocking defects.
 - The verdict is fail if any finding is blocking or the overall score is below
   {min_score}; otherwise pass.
 - Cite files and lines exactly as they appear in the diff.

@@ -5,7 +5,9 @@ Workflow:
    for stage GREEN only—never write production code during RED.
 2. Each new test must fail because the behaviour is not implemented yet
    (AssertionError or NotImplementedError), not because of syntax, import,
-   or collection errors. Do not change existing tests unless the packet says so.
+   or collection errors. Never skip or xfail tests (no `pytest.skip`,
+   `pytest.xfail`, or `@pytest.mark.skip`); skipped tests are rejected by RED
+   verification. Do not change existing tests unless the packet says so.
 3. Optionally call `run_tests` to confirm pytest collects your tests and they
    fail with AssertionError/NotImplementedError.
 4. As soon as your failing tests are written, call `submit_done(stage="RED")`.

@@ -72,6 +72,12 @@ def verify_red(
     for test_name in new_test_names:
         failure_type = failure_types.get(test_name)
         if failure_type not in {"assertion", "notimplemented", "notimplementederror"}:
+            if failure_type == "skipped":
+                raise VerificationError(
+                    f"RED failure type is invalid for {test_name}: skipped "
+                    "(do not use pytest.skip/xfail in RED; tests must fail "
+                    "with AssertionError or NotImplementedError)"
+                )
             raise VerificationError(
                 f"RED failure type is invalid for {test_name}: "
                 f"{failure_type or 'missing'}"
