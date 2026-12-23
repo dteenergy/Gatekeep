@@ -807,3 +807,68 @@ def test_reset_non_test_paths_restores_src_and_preserves_tests(
     assert not (repo / "src" / "pkg" / "exc.py").exists()
     assert (repo / "tests" / "test_exc.py").is_file()
     assert runtime._changed_paths(repo) == ("tests/test_exc.py",)
+
+
+@pytest.mark.criterion("AC-44")
+def test_review_routing_accepts_valid_line_range_and_rejects_invalid_range() -> None:
+    from gatekeep.review_routing import ReviewRoutingError, validate_and_route_review
+
+    def _report(location: str) -> dict[str, object]:
+        return {
+            "task_id": "T001",
+            "round": 1,
+            "rubric": [
+                {
+                    "dimension": "code_quality",
+                    "score": 0,
+                    "justification": "Blocking quality issue",
+                    "refs": ["F-1", location],
+                }
+            ],
+            "overall_score": 60,
+            "overall_justification": "Blocking quality issue",
+            "overall_refs": ["AC-1", "src/signalforge/__init__.py"],
+            "findings": [
+                {
+                    "id": "F-1",
+                    "severity": "blocking",
+                    "target": "code",
+                    "criterion": "AC-1",
+                    "location": location,
+                    "description": "Avoid sys.modules hack",
+                }
+            ],
+            "verdict": "fail",
+        }
+
+    routing = validate_and_route_review(
+        report=_report("src/signalforge/__init__.py:22-32"),
+        in_scope_criteria=("AC-1",),
+        known_criteria=("AC-1",),
+        known_files=("src/signalforge/__init__.py",),
+        evidence={"tests_passed": True},
+        review_attempt=1,
+        review_max=2,
+        min_score=80,
+        spec_requirement_ids=("AC-1",),
+    )
+    assert routing.valid is True
+    assert routing.routes == {"F-1": "GREEN"}
+
+    for bad_location in (
+        "src/signalforge/__init__.py:32-22",
+        "src/signalforge/__init__.py:0-5",
+        "src/signalforge/__init__.py:abc",
+    ):
+        with pytest.raises(ReviewRoutingError, match="nonexistent file or line"):
+            validate_and_route_review(
+                report=_report(bad_location),
+                in_scope_criteria=("AC-1",),
+                known_criteria=("AC-1",),
+                known_files=("src/signalforge/__init__.py",),
+                evidence={"tests_passed": True},
+                review_attempt=1,
+                review_max=2,
+                min_score=80,
+                spec_requirement_ids=("AC-1",),
+            )

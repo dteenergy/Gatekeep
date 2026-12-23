@@ -21,6 +21,18 @@ class ReviewRouting:
     reasons: tuple[str, ...]
 
 
+def _is_valid_line_spec(line_text: str) -> bool:
+    """Accept a positive line number (e.g. '22') or valid range ('22-32')."""
+    if line_text.isdigit():
+        return int(line_text) >= 1
+    if "-" in line_text:
+        parts = line_text.split("-")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            start, end = int(parts[0]), int(parts[1])
+            return start >= 1 and end >= start
+    return False
+
+
 def validate_and_route_review(
     report: Mapping[str, object],
     in_scope_criteria: Iterable[str],
@@ -126,7 +138,7 @@ def validate_and_route_review(
             )
         if ":" in location:
             line_text = location.split(":", 1)[1]
-            if not line_text.isdigit() or int(line_text) < 1:
+            if not _is_valid_line_spec(line_text):
                 raise ReviewRoutingError(
                     f"review cites nonexistent file or line {location}"
                 )
